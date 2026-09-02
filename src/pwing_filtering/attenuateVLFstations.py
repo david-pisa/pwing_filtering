@@ -4,33 +4,6 @@ import scipy.signal
 import scipy.fft as scifft
 
 def attenuateVLFstations(sig, fs=40000.):
-    '''
-    # some strong VLF transmitted stations are
-    % attenuated for decreasing some unwanted
-    % effects in other filterings or spectral
-    % computations. Note that VLF station disturbes
-    % the data via SIDELOBES at MUCH wider freguency range 
-    % than the nominal modulation bandwidth
-    % NOTE: In this progam version
-    %       the "attenuateVLFstations" filter
-    %       prepares the system ready
-    %       also for other spectral domain
-    %       filterings!
-                             
-    % NOTE: active VLF stations are
-    % different at different times.
-    %
-    % Russian "classical alpha" stations are 11905,12649,and 14881
-    % ..but.. there are some other very RARELY
-    % used frequencies,too, in the same band
-    % and have been seen in our data ..!!!!!!
-    %                               
-    % also miscellaneous disturbing man made narrow band
-    % signals can occasionally be eliminated by adding their frequency to the  
-    % VLF station list
-    %
-    % Control for band rejection filters
-    '''
     debug = False
     VLFfreqlowlim=14990    # Hz, assumed lowest frequency for modulated VLF transmitter stations.
                            # Above which the listed VLF stations are
@@ -90,15 +63,14 @@ def attenuateVLFstations(sig, fs=40000.):
     # take signal as complex series and calculate spectrum from the full length
     Pfft = scifft.fft(sig)
     #Pfft2 = np.real(Pfft * np.conjugate(Pfft))
-    Freq = scifft.fftfreq(len(sig), d=1./fs)
-    Freqmax = np.max(Freq)
-    dF = Freq[1]
+    Freqmax = fs / 2.0
+    dF = fs / len(sig)
     #dF_half = dF / 2.
     
     for f in VLFstationlist:
         if f >= Freqmax:
             if debug:
-                print(f'Max. freq={Freq[-1]} exceeded ({f})')
+                print(f'Max. freq={Freqmax} exceeded ({f})')
             break
         find = int(f / dF)
         if debug:
@@ -141,31 +113,8 @@ def attenuateVLFstations(sig, fs=40000.):
             print(f'F boundaries at {f0} and {f1}')
         winsize = len(win)
         Pfft[f0:f0+winsize] *= win
-        Pfft[-f0-winsize:-f0] *= win
+        Pfft[len(Pfft)-f0-winsize+1:len(Pfft)-f0+1] *= win
 
     vlfdata = scifft.ifft(Pfft)
     return vlfdata
-    '''   
-    for vlfind=1:vlfdim(1);
-        win=1-kaiser(2*vtaplen(vlfind),vbeeta)';
-        vzerovect=zeros(1,vzero(vlfind));
-        winA=win(1:end/2);
-        winB=win(end/2+1:end);
-        LA=length(winA);
-        LB=length(winB);
-        LZ=length(vzerovect)/2;
-    
-    PLweigth(PLfftlen/2-vadd(vlfind)-LA-LZ+1:PLfftlen/2-vadd(vlfind)-LZ)=winA.*...
-        PLweigth(PLfftlen/2-vadd(vlfind)-LA-LZ+1:PLfftlen/2-vadd(vlfind)-LZ);    
-    PLweigth(PLfftlen/2-vadd(vlfind)-LZ+1:PLfftlen/2-vadd(vlfind)+LZ)=vzerovect.*...
-        PLweigth(PLfftlen/2-vadd(vlfind)-LZ+1:PLfftlen/2-vadd(vlfind)+LZ);
-    PLweigth(PLfftlen/2-vadd(vlfind)+LZ+1:PLfftlen/2-vadd(vlfind)+LZ+LB)=winB.*...
-    PLweigth(PLfftlen/2-vadd(vlfind)+LZ+1:PLfftlen/2-vadd(vlfind)+LZ+LB);
-    PLweigth(PLfftlen/2+vadd(vlfind)-LA-LZ+1:PLfftlen/2+vadd(vlfind)-LZ)=winA.*...
-        PLweigth(PLfftlen/2+vadd(vlfind)-LA-LZ+1:PLfftlen/2+vadd(vlfind)-LZ);
-    PLweigth(PLfftlen/2+vadd(vlfind)-LZ+1:PLfftlen/2+vadd(vlfind)+LZ)=vzerovect.*...
-        PLweigth(PLfftlen/2+vadd(vlfind)-LZ+1:PLfftlen/2+vadd(vlfind)+LZ);
-    PLweigth(PLfftlen/2+vadd(vlfind)+LZ+1:PLfftlen/2+vadd(vlfind)+LZ+LB)=winB.*...
-        PLweigth(PLfftlen/2+vadd(vlfind)+LZ+1:PLfftlen/2+vadd(vlfind)+LZ+LB);
-    '''
         

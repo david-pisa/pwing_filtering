@@ -58,103 +58,33 @@ def PLHRfilter(sig, fs=40000.):
         PLHRmaxline = np.max(PLchecklines)
     
     Pfft = scifft.fft(sig)
-    Pfft2 = np.real(Pfft * np.conjugate(Pfft))
-    Freq = scifft.fftfreq(len(sig), d=1./fs)
-    dF = Freq[1]
+    Pfft2 = np.abs(Pfft)**2
+    dF = fs / len(sig)
     dF_half = dF / 2.
     taperstep = 2*int((0.5*(taperingband)/dF))
     if debug:
         print(f'FFTLEN={len(sig)},dF={dF},taperstep:{taperstep}')
 
-    PLch=len(PLchecklines) # number of powerline harmonic frequencies in Hz
-    checkbandcenterind=np.zeros(PLch, dtype='int')
-    maxcheckbandind=np.zeros(PLch, dtype='int')
     
-    PLharmonic=np.zeros(PLch)
-    Pcorrfactor=np.zeros(PLch)
     
-    halfbandstep=np.round(0.5*checkband/dF)
     
-    checkbandpower=np.zeros((PLch,int(2*halfbandstep+1)))
-    maxcheckpower=np.zeros(PLch)
-    maxcheckfind=np.zeros(PLch)
-    Pcorrfactor = list()
        
     for i, f in enumerate(PLchecklines):
-        ind = np.where((Freq >= f - dF_half ) & (Freq < f + dF_half))[0]
-        if len(ind) == 0:
+        center_ind = int(round(f / dF))
+        if center_ind >= len(sig) // 2:
             print(f'Warning: Frequency {f} out of bounds or not found.')
             continue
-        f0 = (ind - taperstep // 2)[0]
-        f1 = (ind + taperstep // 2 + 1)[0]
+        f0 = center_ind - taperstep // 2
+        f1 = center_ind + taperstep // 2 + 1
         if debug:
             print(f'Checking line at f={f} ({f0}-{f1}) Hz')
         #checkbandpower[i, 0:(f1-f0)] = Pfft2[f0:f1]
-        maxcheckpower[i] = np.max(Pfft2[f0:f1])
-        maxcheckfind[i] = f0 + np.argmax(Pfft2[f0:f1])
-        if maxcheckpower[i]/np.mean(Pfft2[f0:f1]) > maxmeanratio:
+        if np.max(Pfft2[f0:f1])/np.mean(Pfft2[f0:f1]) > maxmeanratio:
             #Pcorrfactor.append(checkbandcenterind(PLcheck)-halfbandstep+maxcheckbandind(PLcheck))*PLdeltafreq/PLchecklines(PLcheck)# forming correction factor
             PLrejectwindow=1.-(scipy.signal.windows.kaiser((f1-f0),rejectbeeta))
             Pfft[f0:f1] *= PLrejectwindow
-            Pfft[-f1:-f0] *= PLrejectwindow
+            Pfft[len(Pfft)-f1+1:len(Pfft)-f0+1] *= PLrejectwindow
     
     vlfdata = scifft.ifft(Pfft)
-    '''        
-    corrfactor=np.median(np.array(Pcorrfactor))
-    if check < PLch/3:
-        corrfactor=prevcorrfactor
-    else:
-        prevcorrfactor=corrfactor
     
-    #CPLfreq=np.zeros(PLmaxind)
-    #for k=1:PLmaxind
-    #    CPLfreq(k)=corrfactor*PLfreq(k);
-    CPLfreq = corrfactor * PLfreq
-    
-    #if filterZEVS==1
-    #PLmaxind=PLmaxind+1;    
-    #CPLfreq(PLmaxind)=82; %russian ZEVS frequency;
-    #end
-
-    taperstep = 2*fix((0.5*(taperingband)/PLdeltafreq));
-    PLrejectind=zeros(1,PLmaxind);
-    for k in range(0,PLmaxind):
-        PLstep=taperstep;
-        PLrejectind(k)=round(CPLfreq(k)/PLdeltafreq);
-
-#%%%%%%%%%%%
-
-    PLrejectloss=np.ones((PLmaxind), dtype='dlouble')
-    PLHfiltWEIGTH = np.ones((len(PLfft), dtype='double') # the notch filter comb for PLH filtering will be formed to this vector
-
-    for PLind=1:PLmaxind       
-        PLHfiltWEIGTH(PLfftlen/2-PLrejectind(PLind)-taperstep/2+1:PLfftlen/2-PLrejectind(PLind)+taperstep/2)=PLrejectwindow; 
-        PLHfiltWEIGTH(PLfftlen/2+PLrejectind(PLind)-taperstep/2+1:PLfftlen/2+PLrejectind(PLind)+taperstep/2)=PLrejectwindow;  
-   
-    # return to filtered time domain data
-
-    PLfft=PLfft * PLHfiltWEIGTH # This command removes powerlineharmonics (in spectral domain)
-    vlfdata=ifft(fftshift(PLfft)) # This command produces powerline free VLF data
-    vlfdata=vlfdata[padlen:datalen+padlen] # and this removes zero paddings
-    #PLHfiltWEIGTH=PLHfiltWEIGTH(1,padlen+1:datalen+padlen); % this removes padding from
-    compdatalen=length(vlfdata) # the filter vector
-    specind=ones(1,floor(PLHRmaxline/50)+1);
-    PLHcorr=ones(1,floor(PLHRmaxline/50)+1);
-    # If one wants correct the power levels in spectral channels containing
-    # filtered power line, then one can try the following and hope that it
-    # improves the data
-
-
-#%%%%%%%%%%%%%%%%%%%%
-
-    if correctPLHRfilterlosses:
-        maxlinefgate=np.ceil(PLHRmaxline/deltafreq);   
-        fstepfactor=deltafreq/PLdeltafreq
-        CorrFactor=np.ones((fftlen/2,1))
-        for sumind=1:maxlinefgate:
-            CorrFactor(sumind)=sqrt(fstepfactor)/sqrt(sum((PLHfiltWEIGTH(end/2+1+(sumind-1)*fstepfactor:end/2+1+(sumind*fstepfactor)-1)).*...
-            (PLHfiltWEIGTH(end/2+1+(sumind-1)*fstepfactor:end/2+1+(sumind*fstepfactor)-1))));
-
-        PLHcorrfact=(1+( 0.3536*(CorrFactor-1))) #  %note:0.3536=1/(2*sqrt(2))
-    '''
     return vlfdata

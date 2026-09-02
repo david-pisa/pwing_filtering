@@ -140,8 +140,8 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
     {
         "BSUM": xr.DataArray(
             BSUM,
-            dims=("time", "freq"),
-            coords={"freq": freq, "time": times},
+            dims=("Epoch", "Frequency"),
+            coords={"Frequency": freq, "Epoch": times},
             attrs={
                 "CATDESC": "Sum of B-field Power",
                 "FIELDNAM": "BSUM",
@@ -159,8 +159,8 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
         ),
         "ellipticity": xr.DataArray(
             ell,
-            dims=("time", "freq"),
-            coords={"freq": freq, "time": times},
+            dims=("Epoch", "Frequency"),
+            coords={"Frequency": freq, "Epoch": times},
             attrs={
                 "CATDESC": "Ellipticity",
                 "FIELDNAM": "ELL",
@@ -178,8 +178,8 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
         ),
         "tau": xr.DataArray(
             tau,
-            dims=("time", "freq"),
-            coords={"freq": freq, "time": times},
+            dims=("Epoch", "Frequency"),
+            coords={"Frequency": freq, "Epoch": times},
             attrs={
                 "CATDESC": "Tau angle",
                 "FIELDNAM": "TAU",
@@ -197,8 +197,8 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
         ),
         "Dp2": xr.DataArray(
             Dp2,
-            dims=("time", "freq"),
-            coords={"freq": freq, "time": times},
+            dims=("Epoch", "Frequency"),
+            coords={"Frequency": freq, "Epoch": times},
             attrs={
                 "CATDESC": "Degree of polarization",
                 "FIELDNAM": "DOP",
@@ -217,9 +217,9 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
         ),
     },
     coords={
-        "freq": xr.DataArray(
+        "Frequency": xr.DataArray(
             freq,
-            dims="freq",
+            dims="Frequency",
             attrs={
                 "CATDESC": "Frequency",
                 "FIELDNAM": "Frequency",
@@ -231,9 +231,9 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
                 "FORMAT": "E8.2"
             }
         ),
-        "time": xr.DataArray(
+        "Epoch": xr.DataArray(
             times,
-            dims="time",
+            dims="Epoch",
             attrs={
                 "CATDESC": "Time tags (UTC)",
                 "FIELDNAM": "Epoch",
@@ -247,7 +247,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
     attrs={
         "Station": station,
         "Sampling_frequency": fs,
-        "Project": "PBASE",
+        "Project": "PWING",
         "Source_name": " ",
         "Discipline": " ",
         "Data_type": " ",
@@ -328,8 +328,9 @@ def process_multiple_files_parallel(ang_files, num_workers=1):
     return cdf_files
 
 # --- Running the pipeline ---
-idir = '/mnt/raid2/sftp/ufadata/upload/ANG 2024 -2025/241201'
-odir = '/mnt/raid2/sftp/ufadata/download/ang/2024/12/01'
+if __name__ == '__main__':
+    idir = '/mnt/raid2/sftp/ufadata/upload/ANG 2024 -2025/241201'
+    odir = '/mnt/raid2/sftp/ufadata/download/ang/2024/12/01'
 
-ang_file_list = glob.glob(os.path.join(idir, '*.ANG'))
-cdf_file_list = process_multiple_files_parallel(ang_file_list, num_workers=max(1, os.cpu_count() - 1))
+    ang_file_list = glob.glob(os.path.join(idir, '*.ANG'))
+    cdf_file_list = process_multiple_files_parallel(ang_file_list, num_workers=max(1, os.cpu_count() - 1))

@@ -23,7 +23,6 @@ def removepeakvalues(vlfdata, fs=40000.):
     %                   % changes with conditions forming ADAPTIVE FILTER. The
     %                   % given value is then the STARTING VALUE in that filter
     '''
-                 
     # %%%%% Defining frequency band where sferic signal level is measured %%%           
                     
 
