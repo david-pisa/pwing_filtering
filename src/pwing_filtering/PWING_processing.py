@@ -1,13 +1,15 @@
 import os
+import json
+import logging
 import glob
 import numpy as np
 from pathlib import Path
 import cdflib
 import cdflib.xarray
 from multiprocessing import Pool
-from .PLHRfilter import *
-from .attenuateVLFstations import *
-from .removepeakvalues import *
+from PLHRfilter import *
+from attenuateVLFstations import *
+from removepeakvalues import *
 import struct as st
 import scipy as sci
 import scipy.signal
@@ -37,6 +39,20 @@ def get_B_dipole(r, lat):
     B0 = 3.12e-5 # T
     lat = np.pi/2. - np.deg2rad(lat)
     return B0/r**3 * np.sqrt(1 + 3 * np.cos(lat)**2)
+
+
+def get_logger(log_file):
+    logger = logging.getLogger("PWING")
+    if not logger.handlers:
+        logger.setLevel(logging.DEBUG)
+        fh = logging.FileHandler(log_file)
+        ch = logging.StreamHandler()
+        formatter = logging.Formatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
+        fh.setFormatter(formatter)
+        ch.setFormatter(formatter)
+        logger.addHandler(fh)
+        logger.addHandler(ch)
+    return logger
 
 def get_smx(wave, stime, fftlen=1024, nmax=32768):
     fs = 40000. # Hz
@@ -135,7 +151,7 @@ def add_istp_var(cdf, var_name, rec_vary, data, catdesc, fieldnam, units, vartyp
     if scaletyp is not None:
         cdf.write_attribute(var_name, 'SCALETYP', scaletyp)
 
-def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, fs):
+def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, station_cfg):
     ds = xr.Dataset(
     {
         "BSUM": xr.DataArray(
@@ -245,29 +261,29 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, station, f
         ),
     },
     attrs={
-        "Station": station,
+        "Station": station_cfg.get("name", " "),
         "Sampling_frequency": fs,
-        "Project": "PWING",
-        "Source_name": " ",
-        "Discipline": " ",
-        "Data_type": " ",
-        "Descriptor": " ",
-        "Data_version": " ",
-        "Logical_file_id": " ",
-        "PI_name": " ",
-        "PI_affiliation": " ",
-        "TEXT": "",
-        "Instrument_type": " ",
-        "Mission_group": " ",
-        "Logical_source": " ",
-        "Logical_source_description": " ",
+        "Project": station_cfg.get("project", " "),
+        "Source_name": station_cfg.get("source_name", " "),
+        "Discipline": station_cfg.get("discipline", " "),
+        "Data_type": station_cfg.get("data_type", " "),
+        "Descriptor": station_cfg.get("descriptor", " "),
+        "Data_version": station_cfg.get("data_version", " "),
+        "Logical_file_id": station_cfg.get("logical_file_id", " "),
+        "PI_name": station_cfg.get("pi_name", " "),
+        "PI_affiliation": station_cfg.get("pi_affiliation", " "),
+        "TEXT": station_cfg.get("text", " "),
+        "Instrument_type": station_cfg.get("instrument_type", " "),
+        "Mission_group": station_cfg.get("mission_group", " "),
+        "Logical_source": station_cfg.get("logical_source", " "),
+        "Logical_source_description": station_cfg.get("logical_source_description", " "),
     }
     )
 
     # Export to NASA CDF using cdflib's xarray interface
     cdflib.xarray.xarray_to_cdf(ds, out_path)
 
-def make_filtered_signal(ang):
+def make_filtered_signal(ang, config, logger):
     dt64 = ang[0]
     fs = 4e4#ouj[1]
     data = ang[-1]
@@ -302,35 +318,45 @@ def make_filtered_signal(ang):
         dat = signal[s:s+nstep]
         dat *= wind[:len(dat)]
         #print(dat.shape)
-        a = PLHRfilter(dat)
-        b = attenuateVLFstations(a)
-        c = removepeakvalues(b)
+        a = PLHRfilter(dat, config.get("plhr_filter", {}), logger)
+        b = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger)
+        c = removepeakvalues(b, config.get("remove_peaks", {}), logger)
         sigi[s:s+nstep] = c
     return sigi    
 
-def process_single_file(ang_file):
+def process_single_file(args):
+    ang_file, config = args
+    logger = get_logger(config["general"]["log_file"])
     fs = 40000. # Hz
     data = read_pwing_data(ang_file)
     dt64 = data[0]
-    sigi = make_filtered_signal(data)
+    sigi = make_filtered_signal(data, config, logger)
     SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535)
     ell, tau, Dp2, Dl2, Dc2 = get_stokes(SM)
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
     BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1])
+    odir = config["general"]["output_dir"]
     out_path = os.path.join(odir, f"{Path(ang_file).stem}.cdf")
-    save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, 'ANGELI', fs)
-    print(f"Processed and saved: {out_path}")
+    save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}))
+    logger.info(f"Processed and saved: {out_path}")
     return out_path
 
-def process_multiple_files_parallel(ang_files, num_workers=1):
+def process_multiple_files_parallel(ang_files, config):
+    num_workers = config["general"].get("num_cpus", -1)
+    if num_workers == -1:
+        num_workers = max(1, os.cpu_count() - 1)
     with Pool(processes=num_workers) as pool:
-        cdf_files = pool.map(process_single_file, ang_files)
+        args = [(f, config) for f in ang_files]
+        cdf_files = pool.map(process_single_file, args)
     return cdf_files
 
 # --- Running the pipeline ---
-if __name__ == '__main__':
-    idir = '/mnt/raid2/sftp/ufadata/upload/ANG 2024 -2025/241201'
-    odir = '/mnt/raid2/sftp/ufadata/download/ang/2024/12/01'
-
-    ang_file_list = glob.glob(os.path.join(idir, '*.ANG'))
-    cdf_file_list = process_multiple_files_parallel(ang_file_list, num_workers=max(1, os.cpu_count() - 1))
+if __name__ == "__main__":
+    with open("config.json", "r") as f:
+        config = json.load(f)
+    logger = get_logger(config["general"]["log_file"])
+    idir = config["general"]["input_dir"]
+    file_list = glob.glob(os.path.join(idir, config["station"]["file_pattern"]))
+    logger.info(f"Found {len(file_list)} files to process in {idir}")
+    cdf_file_list = process_multiple_files_parallel(file_list, config)
+    logger.info("Processing complete.")

@@ -2,32 +2,14 @@ import numpy as np
 import scipy
 import scipy.fft as scifft
 
-def removepeakvalues(vlfdata, fs=40000.):
-    debug = False
-    showrempeakswitching=False
-    removepeakvalues=True
-    '''   If==1, resets data to zero when a sudden transient occur 
-                    %   and the peak value in the signal AMPLITUDE exceeds
-                    %   the given "rempeakvalue" .
-    '''                  
-    #if not rempeakvalue:
-    rempeakvalue=.15
-    '''
-    % The value depends on the data and on the reason you use this filter.
-    %                   % Essentially this filter sets the signal value to zero when
-    %                   % the rms value of the signal exceeds the "rempeakvalue" as measured 
-    %                   % from the prevailing bottom level signal value. In reality 
-    %                   % this very difficult filter is also very complicated.
-    %
-    %                   % The "rempeakvalue"is either fixed for the analysis or
-    %                   % changes with conditions forming ADAPTIVE FILTER. The
-    %                   % given value is then the STARTING VALUE in that filter
-    '''
-    # %%%%% Defining frequency band where sferic signal level is measured %%%           
-                    
-
-    rempvmaxfreq=15800 # defines the maximum frequency used in sferics definition control computation
-    rempvminfreq=800  # defines the minimum frequency used in sferics definition control computation
+def removepeakvalues(vlfdata, config, logger, fs=40000.):
+    showrempeakswitching = config.get("showrempeakswitching", False)
+    should_removepeakvalues = config.get("removepeakvalues", True)
+    rempeakvalue = config.get("rempeakvalue", 0.15)
+    rempvmaxfreq = config.get("rempvmaxfreq", 15800)
+    rempvminfreq = config.get("rempvminfreq", 800)
+    debug = config.get("debug", False)
+    
     '''
     % The data used in sferic removal bandpass
     % filtered measured signal.
@@ -72,15 +54,13 @@ def removepeakvalues(vlfdata, fs=40000.):
     % "Backround" level is the minimum level of signal
     % occurring at short time periods between sferics.
     '''                    
-    detectingdivision=int(datalen / fs / 0.0025) # = 2.5 ms; for KAN = 2000 => 2.5 ms
-    if debug:
-        print(f'Detecting division={detectingdivision} intervals ({(datalen / detectingdivision) / fs * 1000} ms)')
+    detectingdivision = int(datalen / fs / config.get("detectingdivision_factor", 0.0025))
+    logger.debug(f'Detecting division={detectingdivision} intervals ({(datalen / detectingdivision) / fs * 1000} ms)')
     ''' Divides "blockduration" long datablock to "detectingdivision" pieces 
     %                      % and a single "rms" amplitude level estimate is defined for every piece.                                             
     '''
     BGRdivision= int(datalen / fs / 0.05)# = 50 ms; for KAN = 100 => 51 ms      
-    if debug:
-        print(f'Detecting BGRdivision={BGRdivision} intervals ({(datalen / BGRdivision) / fs * 1000} ms)')
+    logger.debug(f'Detecting BGRdivision={BGRdivision} intervals ({(datalen / BGRdivision) / fs * 1000} ms)')
     '''
     % divides "blockduration" long datablock to BGRdivision pieces and defines
     % signal minimum level estimate for every piece using values obtained in
@@ -130,7 +110,7 @@ def removepeakvalues(vlfdata, fs=40000.):
     fmin=int(rempvminfreq/dF)
     valdiff = fmax-fmin
     if debug:
-        print(f'Check sferics at frequencies: {Freq[fmin]}-{Freq[fmax]} Hz')
+        logger.debug(f'Check sferics at frequencies: {Freq[fmin]}-{Freq[fmax]} Hz')
     fdiff=fmax-fmin
     PLfftwindow=scipy.signal.windows.kaiser(valdiff,10)
     #PLcenter=len(PLfft)//2
@@ -164,8 +144,7 @@ def removepeakvalues(vlfdata, fs=40000.):
     #%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
     for div in range(0,detectingdivision):
         RPvlfdata[dind[div]:dind[div+1]] = np.sqrt(np.mean(RPvlfdata[dind[div]:dind[div+1]])) * np.ones((dind[div+1]-dind[div]))
-    if debug:
-        print(f'RMS mean:{np.mean(RPvlfdata)},min:{np.min(RPvlfdata)},max:{np.max(RPvlfdata)}')
+    logger.debug(f'RMS mean:{np.mean(RPvlfdata)},min:{np.min(RPvlfdata)},max:{np.max(RPvlfdata)}')
     #%%%%%%%%%%%%%%%%%%% BACGROUND noise level estimate formation
     #
     rawstep=datalen/BGRdivision
@@ -203,21 +182,21 @@ def removepeakvalues(vlfdata, fs=40000.):
         trackaccuracy=abs(Sfericlosspercent-datalossestimate)# % goal minus present value 
         rempeakvalue=rempeakvalue+corrdir*corrsize#    % new rempeakvalue computed
         if debug:
-            print(f'refvalue:{np.mean(refvalue)},datalosse:{datalossestimate}%,corrsize:{corrsize},corrdir:{corrdir},rempeakvalue:{rempeakvalue}')
+            logger.debug(f'refvalue:{np.mean(refvalue)},datalosse:{datalossestimate}%,corrsize:{corrsize},corrdir:{corrdir},rempeakvalue:{rempeakvalue}')
         if rempeakvalue < Rempvlimit:
             if debug:
-                print(f'Rempvlimit reached!')
+                logger.debug(f'Rempvlimit reached!')
             rempeakvalue=Rempvlimit# % sets lowest value to that defined by user
             trackaccuracy=0.1# %quarantees while koop end
             
         trackcounter=trackcounter+1
         if trackcounter>=trackcounterlimit:
             if debug:
-                print(f'rempeakvalue search failed, trackcountervalue exceeds limit {trackcounterlimit}')
+                logger.debug(f'rempeakvalue search failed, trackcountervalue exceeds limit {trackcounterlimit}')
             return vlfdata
 
     if debug:
-        print(f'Automatic rempeakvalue in the start = {rempeakvalue}')
+        logger.debug(f'Automatic rempeakvalue in the start = {rempeakvalue}')
 
     #refvalue=np.sqrt(rempeakvalue**2 + 4*(BRPvlfdatava*BRPvlfdatava))
     #peakfiltvector(1,padlen+1:end-padlen)=0.5*sign(-RPvlfdata+refvalue)+0.5;
@@ -235,7 +214,7 @@ def removepeakvalues(vlfdata, fs=40000.):
     
     meandataloss=100*(1-ontime/datalen)# % mean data loss in 1:smax periods
     if debug:
-        print(f'mean data loss = {meandataloss:.1f} percent for ')
+        logger.debug(f'mean data loss = {meandataloss:.1f} percent for ')
     
     # corrdir=sign(meandataloss-Sfericlosspercent)# %if positive (1) then one has to 
     # increase rempeakvalue else (-1) decrease
