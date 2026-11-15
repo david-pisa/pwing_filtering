@@ -43,3 +43,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Power-loss correction implemented (`correctprloss`, `prlossresetlimit`): `get_smx(..., mask=, resetlimit=)` scales every FFT segment by 1/(remaining power fraction) and excludes segments below the reset limit from the block average; blocks with no valid segment become fill values.
 - Per-block `rempeakvalue` and data loss are logged (`saverempeakvalue`).
 - Removed obsolete keys `corrstep`, `lossestim`; added `losstolerance`, `roundingwidth_s`. `removepeakvalues(..., return_mask=True)` additionally returns the mask and threshold (default return value unchanged).
+
+### VLF transmitter attenuation (`attenuateVLFstations`)
+- Station list entries may be `{"f","zero","win","beta"}` objects; the broad transmitters near 16.6, 18.1 and 18.9 kHz now get plateau notches (16.55/18.08 kHz entries replaced, 18.9 kHz added). Their residual in the test file dropped by 2-4 orders of magnitude and no longer smears into the neighbouring spectrum when the sferic mask is applied.
+- New `minpeakratio` (default 6): notch only if the transmitter is present. Previously every listed frequency was notched, e.g. 12.09, 14.5 and 16.25 kHz where nothing is transmitted.
+- Frequencies above Nyquist are skipped instead of ending the loop (list order no longer matters).
