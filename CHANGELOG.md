@@ -48,3 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Station list entries may be `{"f","zero","win","beta"}` objects; the broad transmitters near 16.6, 18.1 and 18.9 kHz now get plateau notches (16.55/18.08 kHz entries replaced, 18.9 kHz added). Their residual in the test file dropped by 2-4 orders of magnitude and no longer smears into the neighbouring spectrum when the sferic mask is applied.
 - New `minpeakratio` (default 6): notch only if the transmitter is present. Previously every listed frequency was notched, e.g. 12.09, 14.5 and 16.25 kHz where nothing is transmitted.
 - Frequencies above Nyquist are skipped instead of ending the loop (list order no longer matters).
+
+### Notched bands and PLHR lines
+- `attenuateVLFstations(..., return_bands=True)` also returns the (f_low, f_high) ranges attenuated by more than 20 dB; the pipeline writes those bins as fill values (`general.fill_notched_bands`). 6.2% of the bins in the test file.
+- Added 1050, 1150 and 1250 Hz (21st/23rd/25th mains harmonics) to `plchecklines`; the strong 1150 Hz line dropped from ~2e-3 to ~2e-6.

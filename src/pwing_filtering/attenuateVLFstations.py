@@ -3,7 +3,7 @@ import scipy
 import scipy.signal
 import scipy.fft as scifft
 
-def attenuateVLFstations(sig, config, logger, fs=40000.):
+def attenuateVLFstations(sig, config, logger, fs=40000., return_bands=False):
     '''
     Notch out narrow-band VLF transmitters.
 
@@ -17,6 +17,9 @@ def attenuateVLFstations(sig, config, logger, fs=40000.):
     notch exceeds minpeakratio x the median power of the surrounding spectrum,
     i.e. when a transmitter is actually present (power smoothed over ~2 Hz first). This avoids carving holes in the
     real spectrum at the frequencies of stations that are off or not received.
+
+    With return_bands=True the function returns (data, bands) where bands is a list
+    of (f_low, f_high) [Hz] ranges that were attenuated by more than 20 dB.
     '''
     debug = config.get("debug", False)
     VLFfreqlowlim = config.get("vlffreqlowlim", 14990)
@@ -44,6 +47,7 @@ def attenuateVLFstations(sig, config, logger, fs=40000.):
         nsm = max(3, int(round(2. / dF)))
         Psm = np.convolve(Pfft2[:nhalf + 1], np.ones(nsm) / nsm, mode='same')
 
+    bands = []
     for entry in VLFstationlist:
         spec = entry if isinstance(entry, dict) else {"f": entry}
         f = spec["f"]
@@ -83,8 +87,13 @@ def attenuateVLFstations(sig, config, logger, fs=40000.):
             if debug:
                 logger.debug(f'VLF transmitter at f={f} Hz (peak/median={ratio:.0f})')
         Pfft[f0:f0+winsize] *= win
+        deep = np.where(win < 0.1)[0] # amplitude < 0.1 = more than 20 dB
+        if deep.size:
+            bands.append(((f0 + deep[0]) * dF, (f0 + deep[-1] + 1) * dF))
         Pfft[len(Pfft)-f0-winsize+1:len(Pfft)-f0+1] *= win
 
     vlfdata = scifft.ifft(Pfft)
 
+    if return_bands:
+        return vlfdata, bands
     return vlfdata

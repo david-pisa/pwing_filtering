@@ -6,7 +6,8 @@
         "log_file": "pwing_processing.log",
         "debug": false,
         "chunk_seconds": 5,
-        "chunk_overlap_s": 0.5
+        "chunk_overlap_s": 0.5,
+        "fill_notched_bands": true
     },
     "station": {
         "name": "OULUJARVI",
@@ -39,6 +40,9 @@
             739,
             750,
             950,
+            1050,
+            1150,
+            1250,
             1350,
             1450,
             1550,

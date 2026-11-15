@@ -335,6 +335,7 @@ def make_filtered_signal(ang, config, logger):
     edges = sci.signal.windows.kaiser(2 * ntaper + 1, 10)
     sigi = np.zeros((datalen), dtype='complex')
     mask = np.ones(datalen, dtype='float32') # total sferic-removal multiplier
+    chunk_bands = [] # transmitter bands notched deeper than 20 dB, per block
     plhr_state = {} # keeps the last mains-frequency correction between blocks
     for s in range(0, datalen, nstep):
         lo = max(0, s - npad)
@@ -347,12 +348,25 @@ def make_filtered_signal(ang, config, logger):
         if hi < datalen:
             dat[-ntaper:] *= edges[ntaper + 1:]
         a = PLHRfilter(dat, config.get("plhr_filter", {}), logger, state=plhr_state)
-        b = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger)
+        b, bands = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger, return_bands=True)
+        chunk_bands.append(bands)
         c, m, _ = removepeakvalues(b, config.get("remove_peaks", {}), logger, return_mask=True)
         keep = min(nstep, datalen - s)
         sigi[s:s+keep] = c[s-lo:s-lo+keep]
         mask[s:s+keep] = m[s-lo:s-lo+keep]
-    return sigi, mask
+    return sigi, mask, chunk_bands, nstep
+
+def notched_bins(chunk_bands, freq, ntimes, nstep, nmax):
+    """Boolean (time, frequency) array: True where a transmitter notch (>20 dB) was applied
+    in any filtering block overlapping the spectrum's time span."""
+    df = freq[1] - freq[0]
+    flag = np.zeros((ntimes, len(freq)), dtype=bool)
+    for i in range(ntimes):
+        w = i * (nmax // 2)
+        for k in range(w // nstep, min((w + nmax - 1) // nstep, len(chunk_bands) - 1) + 1):
+            for lo, hi in chunk_bands[k]:
+                flag[i] |= (freq + df/2 > lo) & (freq - df/2 < hi)
+    return flag
 
 def process_single_file(args):
     ang_file, config = args
@@ -360,7 +374,7 @@ def process_single_file(args):
     fs = 40000. # Hz
     data = read_pwing_data(ang_file)
     dt64 = data[0]
-    sigi, mask = make_filtered_signal(data, config, logger)
+    sigi, mask, chunk_bands, nstep = make_filtered_signal(data, config, logger)
     rp = config.get("remove_peaks", {})
     if rp.get("correctprloss", True) and rp.get("removepeakvalues", True):
         SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535, mask=mask,
@@ -368,6 +382,9 @@ def process_single_file(args):
     else:
         SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535)
     ell, tau, Dp2, Dl2, Dc2 = get_stokes(SM)
+    notched = None
+    if config["general"].get("fill_notched_bands", True):
+        notched = notched_bins(chunk_bands, freq, len(times), nstep, nmax=65535)
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
     BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1]) # V^2/Hz
     nT_per_V = config.get("calibration", {}).get("nT_per_V")
@@ -380,6 +397,9 @@ def process_single_file(args):
     odir = config["general"]["output_dir"]
     os.makedirs(odir, exist_ok=True)
     out_path = os.path.join(odir, f"{Path(ang_file).stem}.cdf")
+    if notched is not None: # bands removed by the transmitter filter carry no real signal
+        for arr in (BSUM, ell, tau, Dp2):
+            arr[notched] = np.nan
     save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}), bsum_units)
     logger.info(f"Processed and saved: {out_path}")
     return out_path
