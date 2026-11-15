@@ -34,17 +34,11 @@ def attenuateVLFstations(sig, config, logger, fs=40000.):
         if debug:
             logger.debug(f'VLF transmitter at f={f} Hz')
         if f > VLFfreqlowlim:
-            zerovec = None # Hz
-            winlen = 300 # Hz
-            beeta = 4 # Kaiser koeficient
+            zerovec, winlen, beeta = vzero1, vtaplen1, vbeeta1
         elif f > SPECIALfreqhighlim:
-            zerovec = 3 # Hz
-            winlen = 120 # Hz
-            beeta = 3
+            zerovec, winlen, beeta = vzero2, vtaplen2, vbeeta2
         else:
-            zerovec = None # Hz
-            winlen = 4 # Hz
-            beeta = 4
+            zerovec, winlen, beeta = vzero3, vtaplen3, vbeeta3
         winsize = int(np.round(winlen / dF))
         if zerovec:
             zerosize = int(np.round(zerovec / dF))

@@ -31,13 +31,9 @@ def PLHRfilter(sig, config, logger, fs=40000.):
     %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
     '''   
 # defining powerline harmonic frequencies to be filtered
-    startfreq=50
-    if filtermode==1:
-        deltaPLH=50
-    elif filtermode==2:
-        deltaPLH=100
-    if np.max(PLchecklines) < PLHRmaxline:
-        PLHRmaxline = np.max(PLchecklines)
+    # Only the nominal frequencies in plchecklines are checked/notched; the
+    # filtermode/checkband/prevcorrfactor/correctplhrfilterlosses/plhrmaxline
+    # options are currently not implemented.
     
     Pfft = scifft.fft(sig)
     Pfft2 = np.abs(Pfft)**2

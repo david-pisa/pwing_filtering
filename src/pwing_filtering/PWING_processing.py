@@ -27,12 +27,12 @@ def read_pwing_data(fpath):
         n_ch = d[9]
         station = d[11]
         nrec = len(fileContent[32:])//2
-        data_raw = np.array(st.unpack(f'{nrec}h', fileContent[32:]), dtype='float')
-        data_v = np.reshape(data_raw, (n_ch, nrec//3), 'F')
+        nrec -= nrec % n_ch # drop an incomplete trailing sample frame
+        data_raw = np.frombuffer(fileContent, dtype='<i2', count=nrec, offset=32).astype('float')
+        data_v = np.reshape(data_raw, (n_ch, nrec//n_ch), 'F')
         data_v *= 20. / 65536. # raw -> V 
         # flip North-South -> South-North, then an incident angle can be called azimuth
         data_v[0, :] *= -1.
-    file.close()   
     return (dt, fs, n_ch, station, data_v)
 
 def get_B_dipole(r, lat):
@@ -59,6 +59,8 @@ def get_smx(wave, stime, fftlen=1024, nmax=32768):
     Bx = np.real(wave)
     By = np.imag(wave)
     nsize = len(wave)
+    hann = sci.signal.windows.hann(fftlen)
+    Freq = sci.fft.fftfreq(fftlen, 1./fs)
     smx = []
     time = []
     for w in range(0, nsize, nmax // 2):
@@ -73,9 +75,8 @@ def get_smx(wave, stime, fftlen=1024, nmax=32768):
         for s in range(0, nmax, fftlen // 2):
             if s+fftlen > nmax:
                 break
-            Freq = sci.fft.fftfreq(fftlen, 1./fs)
-            Jx[:, s // fftstep] = (sci.fft.fft(Bxx[s:s+fftlen] * sci.signal.windows.hann(fftlen) * 2.) / (Freq[1] * fftlen))[0:fftlen//2]
-            Jy[:, s // fftstep] = (sci.fft.fft(Byy[s:s+fftlen] * sci.signal.windows.hann(fftlen) * 2.) / (Freq[1] * fftlen))[0:fftlen//2]
+            Jx[:, s // fftstep] = (sci.fft.fft(Bxx[s:s+fftlen] * hann * 2.) / (Freq[1] * fftlen))[0:fftlen//2]
+            Jy[:, s // fftstep] = (sci.fft.fft(Byy[s:s+fftlen] * hann * 2.) / (Freq[1] * fftlen))[0:fftlen//2]
             Jxy[:, s // fftstep] = (np.conjugate(Jy[:, s // fftstep]) * Jx[:, s // fftstep])[0:fftlen//2]
        
         av_Jxx = np.real(np.mean(Jx*np.conjugate(Jx), axis=1))
@@ -105,7 +106,7 @@ def get_stokes(sm):
         Jyy = sm[1, 1]
         Jxy = sm[0, 1]
     else:
-        print(f'Not allowed SMX dimension (expected 2,3,4 and given {sm.ndims}')
+        raise ValueError(f'Not allowed SMX dimension (expected 2,3,4 and given {sm.ndim})')
     #+= Stokes' parameters, Taubenschuss and Santolik, 2019 Springer
     # S = BxBx* + ByBy*
     # Q = BxBx* - ByBy*
@@ -118,7 +119,7 @@ def get_stokes(sm):
     U = 2. * np.real(Jxy)
     V = 2. * np.imag(Jxy)
     #-=
-    tau = 0.5 * np.arctan(U/Q)
+    tau = 0.5 * np.arctan2(U, Q) # (-90, 90] deg, full quadrant range
     ellip = np.tan(0.5 * np.arcsin(V/np.sqrt(Q**2 + U**2 + V**2)))
     Dp2 = np.sqrt(Q**2 + U**2 + V**2) / S
     Dl2 = np.sqrt(Q**2 + U**2) / S
@@ -284,45 +285,36 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
     cdflib.xarray.xarray_to_cdf(ds, out_path)
 
 def make_filtered_signal(ang, config, logger):
-    dt64 = ang[0]
-    fs = 4e4#ouj[1]
+    fs = 4e4
     data = ang[-1]
-    ts = 590 # Lenght in seconds 9 min 50 secs
-    period = 1.0 / fs#; Sampling Period
-    nsize = data.shape[1] # If 100 kHz then nsize = 58998784 If 40 kHz then nsize=23600000
-    time = [dt64 + np.timedelta64(int(s / fs * 1e6), 'us') for s in range(0, nsize)]
-
-    #Maximum number of data points
-    nmax = 65535 * 4# dt = 1.6384 s
+    gen = config.get("general", {})
+    step = gen.get("chunk_seconds", 5.) # s, length of the block that is kept from each filter pass
+    overlap = gen.get("chunk_overlap_s", 0.5) # s, extra data filtered on each side and then discarded
+    ntaper = 500 # samples of the Kaiser edge taper of an interior chunk boundary
     # Ch1 - NS direction
     # Ch2 - EW direction
-    signal = data[0,:] + 1j * data[1, :]#[complex(data[0, i], data[1, i]) for i in range(0, nsize)]
-    # Getting Tukey Window
-    #tukey_win = sci.signal.windows.tukey # Getting the tukey window
-    #Reading the data to format: 3601,2,16384
-    ni = nsize / nmax # Number of iterations here sampling 40 kHz 23600000/16384 = 1440 but changes if sampling is 100 khz
-    nfreq = 0 # Initializing new frequency for 16 point smoothing
-    fftlen = 512 # df = 78.125 Hz
-    #Separating data into 2 channels
-    datalen = int(len(signal))
-    datatime = datalen / fs
-    step = 5 # s
+    signal = data[0,:] + 1j * data[1, :]
+    datalen = len(signal)
     nstep = int(np.floor(step * fs))
+    npad = int(np.floor(overlap * fs))
+    edges = sci.signal.windows.kaiser(2 * ntaper + 1, 10)
     sigi = np.zeros((datalen), dtype='complex')
     for s in range(0, datalen, nstep):
-        # wrap signal edges by 500 pts
-        edges = sci.signal.windows.kaiser(1001, 10)
-        wind = np.ones((nstep))
-        wind[0:500] = edges[0:500]
-        wind[-500:] = edges[501:]
-        dat = signal[s:s+nstep]
-        dat *= wind[:len(dat)]
-        #print(dat.shape)
+        lo = max(0, s - npad)
+        hi = min(datalen, s + nstep + npad)
+        dat = signal[lo:hi].copy()
+        # taper only the interior boundaries; the overlap is discarded so the taper
+        # never reaches the kept samples, and the file edges are left untouched
+        if lo > 0:
+            dat[:ntaper] *= edges[:ntaper]
+        if hi < datalen:
+            dat[-ntaper:] *= edges[ntaper + 1:]
         a = PLHRfilter(dat, config.get("plhr_filter", {}), logger)
         b = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger)
         c = removepeakvalues(b, config.get("remove_peaks", {}), logger)
-        sigi[s:s+nstep] = c
-    return sigi    
+        keep = min(nstep, datalen - s)
+        sigi[s:s+keep] = c[s-lo:s-lo+keep]
+    return sigi
 
 def process_single_file(args):
     ang_file, config = args
@@ -336,10 +328,20 @@ def process_single_file(args):
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
     BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1])
     odir = config["general"]["output_dir"]
+    os.makedirs(odir, exist_ok=True)
     out_path = os.path.join(odir, f"{Path(ang_file).stem}.cdf")
     save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}))
     logger.info(f"Processed and saved: {out_path}")
     return out_path
+
+def safe_process_single_file(args):
+    # one failing file must not abort the whole batch
+    try:
+        return process_single_file(args)
+    except Exception:
+        logger = get_logger(args[1]["general"]["log_file"])
+        logger.exception(f"FAILED to process {args[0]}")
+        return None
 
 def process_multiple_files_parallel(ang_files, config):
     num_workers = config["general"].get("num_cpus", -1)
@@ -347,7 +349,7 @@ def process_multiple_files_parallel(ang_files, config):
         num_workers = max(1, os.cpu_count() - 1)
     with Pool(processes=num_workers) as pool:
         args = [(f, config) for f in ang_files]
-        cdf_files = pool.map(process_single_file, args)
+        cdf_files = pool.map(safe_process_single_file, args)
     return cdf_files
 
 # --- Running the pipeline ---
@@ -359,4 +361,5 @@ if __name__ == "__main__":
     file_list = glob.glob(os.path.join(idir, config["station"]["file_pattern"]))
     logger.info(f"Found {len(file_list)} files to process in {idir}")
     cdf_file_list = process_multiple_files_parallel(file_list, config)
-    logger.info("Processing complete.")
+    n_fail = sum(f is None for f in cdf_file_list)
+    logger.info(f"Processing complete. {len(cdf_file_list) - n_fail} ok, {n_fail} failed.")

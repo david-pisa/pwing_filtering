@@ -27,23 +27,26 @@ def removepeakvalues(vlfdata, config, logger, fs=40000.):
     # %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
     # %%%%%%%%%%%%%%%%%%%%%%%  Sferic filter commands for automatic control   (adaptive filter)                
                     
-    TrackSfericLevel=True    # if==1, tracks data loss level slowly and changes rempeakvalue in order 
+    TrackSfericLevel=config.get("tracksfericlevel", True)    # if==1, tracks data loss level slowly and changes rempeakvalue in order 
                           # to keep Sfericlosspercent near the given value.
                         
-    Automaticstart=True    #   if ==1, then the program tries to develope from the given "rempeakvalue" 
+    Automaticstart=config.get("automaticstart", True)    #   if ==1, then the program tries to develope from the given "rempeakvalue" 
                         #   a better estimate at the start of the analysis in order to get faster the
                         #   final tracking value
                         
-    saverempeakvalue=True    #   if==1, the removepeakvalue is saved in every dump to _spec file under the name "rempeakvalue"               
+    saverempeakvalue=config.get("saverempeakvalue", True)    #   if==1, the removepeakvalue is saved in every dump to _spec file under the name "rempeakvalue"               
                        
-    Sfericlosspercent=30  # Program keeps the given value (data loss in percent of time) by adjusting slowly  
+    Sfericlosspercent=config.get("sfericlosspercent", 30)  # Program keeps the given value (data loss in percent of time) by adjusting slowly  
                       # the "rempeakvalue" 
-    Rempvlimit=.01   # lowest accepted rempeakvalue, which servo can give,limit needed for stability reasons
+    Rempvlimit=config.get("rempvlimit", 0.01)   # lowest accepted rempeakvalue, which servo can give,limit needed for stability reasons
     
-    corrstep = 0.0001
+    corrstep = config.get("corrstep", 0.0001)
     
-    trackcounterlimit = 500
+    trackcounterlimit = config.get("trackcounterlimit", 500)
  
+    if not should_removepeakvalues:
+        return vlfdata
+
     #%%%%%%%%%%%%%%%%%%%%%%%%%%%
     datalen = len(vlfdata)
     #exptwo = np.ceil(np.log(datalen) / np.log(2.))
@@ -59,7 +62,7 @@ def removepeakvalues(vlfdata, config, logger, fs=40000.):
     ''' Divides "blockduration" long datablock to "detectingdivision" pieces 
     %                      % and a single "rms" amplitude level estimate is defined for every piece.                                             
     '''
-    BGRdivision= int(datalen / fs / 0.05)# = 50 ms; for KAN = 100 => 51 ms      
+    BGRdivision= int(datalen / fs / config.get("bgrdivision_factor", 0.05))# = 50 ms; for KAN = 100 => 51 ms      
     logger.debug(f'Detecting BGRdivision={BGRdivision} intervals ({(datalen / BGRdivision) / fs * 1000} ms)')
     '''
     % divides "blockduration" long datablock to BGRdivision pieces and defines
@@ -67,7 +70,7 @@ def removepeakvalues(vlfdata, config, logger, fs=40000.):
     % previous "detectingdivision" computations.
     '''                     
                                              
-    roundingbeeta=10    #parameter controls smoothening of edges in the signal on-off/off-on switching
+    roundingbeeta=config.get("roundingbeeta", 10)    #parameter controls smoothening of edges in the signal on-off/off-on switching
                         #% in "removepeakvalues" filter, suitable values are e.g. 10-50. 
                         #% Higher values make edges smoother. Test performance with the data.
 
@@ -75,14 +78,14 @@ def removepeakvalues(vlfdata, config, logger, fs=40000.):
                     
                     # Minimize the effects of sferic removal in spectral power
                     #
-    correctPRloss=True     # if ==1 the powerloss in apectra due to peak amplitude (sferics) removal is more or less corrected
+    correctPRloss=config.get("correctprloss", True)     # if ==1 the powerloss in apectra due to peak amplitude (sferics) removal is more or less corrected
                    # and very high loss spectra are setted to zero. Resetting is controlled by
                    #"PRlossresetlimit" parameter given below.
 
-    lossestim=True      # if==1 causes "mean",if not 1 causes "median" computation, when compensating power losses
+    lossestim=config.get("lossestim", True)      # if==1 causes "mean",if not 1 causes "median" computation, when compensating power losses
                     # factor to "about" no losses level is estimated. KEEP value 1, it is a safe selection
                     
-    PRlossresetlimit=0.50 # Active if "correctPRloss=1". The whole spectrum is resetted if THE REMAINING POWER
+    PRlossresetlimit=config.get("prlossresetlimit", 0.50) # Active if "correctPRloss=1". The whole spectrum is resetted if THE REMAINING POWER
                     # IS LESS THAN THE GIVEN "PRlossresetlimit" (no loss=1, total loss = 0);
                     # The computation takes into account the window used in the spectral computations 
                     # and also the necessary tapering of the data needed in sferic removal reset boundaries. 
@@ -171,7 +174,7 @@ def removepeakvalues(vlfdata, config, logger, fs=40000.):
     %disp('olen taalla A')
     '''
     trackcounter=0
-    trackaccuracy=10
+    trackaccuracy=10 if Automaticstart else 0.
     while trackaccuracy>1.:#  %The value is given
         refvalue=np.sqrt(rempeakvalue**2 + 4*(BRPvlfdatava*BRPvlfdatava));
         peakfiltvector=0.5*np.sign(-RPvlfdata+refvalue)+0.5
@@ -191,9 +194,12 @@ def removepeakvalues(vlfdata, config, logger, fs=40000.):
             
         trackcounter=trackcounter+1
         if trackcounter>=trackcounterlimit:
-            if debug:
-                logger.debug(f'rempeakvalue search failed, trackcountervalue exceeds limit {trackcounterlimit}')
+            logger.warning(f'rempeakvalue search failed (trackcounter limit {trackcounterlimit}); sferic filter NOT applied to this block')
             return vlfdata
+
+    if not Automaticstart:
+        refvalue=np.sqrt(rempeakvalue**2 + 4*(BRPvlfdatava*BRPvlfdatava))
+        peakfiltvector=0.5*np.sign(-RPvlfdata+refvalue)+0.5
 
     if debug:
         logger.debug(f'Automatic rempeakvalue in the start = {rempeakvalue}')

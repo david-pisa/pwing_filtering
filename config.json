@@ -1,10 +1,12 @@
 {
     "general": {
         "input_dir": "tmp",
-        "output_dir": "../../output",
+        "output_dir": "output",
         "num_cpus": -1,
         "log_file": "pwing_processing.log",
-        "debug": "False"
+        "debug": false,
+        "chunk_seconds": 5,
+        "chunk_overlap_s": 0.5
     },
     "station": {
         "name": "OULUJARVI",
