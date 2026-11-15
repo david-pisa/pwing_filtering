@@ -52,3 +52,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Notched bands and PLHR lines
 - `attenuateVLFstations(..., return_bands=True)` also returns the (f_low, f_high) ranges attenuated by more than 20 dB; the pipeline writes those bins as fill values (`general.fill_notched_bands`). 6.2% of the bins in the test file.
 - Added 1050, 1150 and 1250 Hz (21st/23rd/25th mains harmonics) to `plchecklines`; the strong 1150 Hz line dropped from ~2e-3 to ~2e-6.
+- `plchecklines` now contains every 50 Hz harmonic from 50 to 3850 Hz (plus the non-mains lines 572, 575, 739 Hz). Harmonics are only notched where detected (`maxmeanratio`). In the test file the 49 Hz line fell from 6.4e-3 to 3.2e-5 and the 850 Hz line from 4.4e-4 to 2.1e-6; broadband levels are unchanged.
