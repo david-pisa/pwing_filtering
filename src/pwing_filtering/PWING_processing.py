@@ -10,6 +10,7 @@ from multiprocessing import Pool
 from PLHRfilter import *
 from attenuateVLFstations import *
 from removepeakvalues import *
+import sferics as sfx
 import struct as st
 import scipy as sci
 import scipy.signal
@@ -319,7 +320,12 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
     # Export to NASA CDF using cdflib's xarray interface
     cdflib.xarray.xarray_to_cdf(ds, out_path)
 
-def make_filtered_signal(ang, config, logger):
+def make_filtered_signal(ang, config, logger, sferics=True):
+    """PLHR + transmitter (+ adaptive sferic) filtering in overlapping blocks.
+
+    sferics=False skips the adaptive sferic removal (mask = 1), giving the signal that
+    the event-based detector in sferics.py should work on.
+    """
     fs = 4e4
     data = ang[-1]
     gen = config.get("general", {})
@@ -350,7 +356,10 @@ def make_filtered_signal(ang, config, logger):
         a = PLHRfilter(dat, config.get("plhr_filter", {}), logger, state=plhr_state)
         b, bands = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger, return_bands=True)
         chunk_bands.append(bands)
-        c, m, _ = removepeakvalues(b, config.get("remove_peaks", {}), logger, return_mask=True)
+        if sferics:
+            c, m, _ = removepeakvalues(b, config.get("remove_peaks", {}), logger, return_mask=True)
+        else:
+            c, m = b, np.ones(len(b))
         keep = min(nstep, datalen - s)
         sigi[s:s+keep] = c[s-lo:s-lo+keep]
         mask[s:s+keep] = m[s-lo:s-lo+keep]
@@ -374,8 +383,30 @@ def process_single_file(args):
     fs = 40000. # Hz
     data = read_pwing_data(ang_file)
     dt64 = data[0]
-    sigi, mask, chunk_bands, nstep = make_filtered_signal(data, config, logger)
     rp = config.get("remove_peaks", {})
+    sd = config.get("sferic_detection", {})
+    method = rp.get("method", "adaptive") # "adaptive" (loss-target threshold) or "events" (detector mask)
+    if method == "events" or sd.get("write_catalog", False):
+        # signal before any sferic removal -> event detection
+        sig_pre, _, chunk_bands, nstep = make_filtered_signal(data, config, logger, sferics=False)
+        det_kw = {k: v for k, v in sd.items() if k in sfx.DEFAULTS}
+        if "band" in det_kw:
+            det_kw["band"] = tuple(det_kw["band"])
+        events, _ = sfx.detect_sferics(sig_pre, fs, **det_kw)
+        logger.info(f"Detected {len(events)} sferics in {Path(ang_file).name}")
+        if sd.get("write_catalog", False):
+            cdir = sd.get("catalog_dir") or os.path.join(config["general"]["output_dir"], "sferics")
+            os.makedirs(cdir, exist_ok=True)
+            sfx.write_catalog(events, os.path.join(cdir, f"{Path(ang_file).stem}_sferics.csv"), dt64, fs)
+    if method == "events":
+        strong = events[events["snr"] >= rp.get("events_min_snr", 0.)]
+        logger.info(f"Removing {len(strong)} of {len(events)} sferics (events_min_snr)")
+        mask = sfx.events_to_mask(strong, len(sig_pre), fs,
+                                  pad_before_s=rp.get("events_pad_before_s", 0.0005),
+                                  pad_after_s=rp.get("events_pad_after_s", 0.001))
+        sigi = sig_pre * mask
+    else:
+        sigi, mask, chunk_bands, nstep = make_filtered_signal(data, config, logger)
     if rp.get("correctprloss", True) and rp.get("removepeakvalues", True):
         SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535, mask=mask,
                                   resetlimit=rp.get("prlossresetlimit", 0.5))

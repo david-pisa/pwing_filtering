@@ -53,3 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `attenuateVLFstations(..., return_bands=True)` also returns the (f_low, f_high) ranges attenuated by more than 20 dB; the pipeline writes those bins as fill values (`general.fill_notched_bands`). 6.2% of the bins in the test file.
 - Added 1050, 1150 and 1250 Hz (21st/23rd/25th mains harmonics) to `plchecklines`; the strong 1150 Hz line dropped from ~2e-3 to ~2e-6.
 - `plchecklines` now contains every 50 Hz harmonic from 50 to 3850 Hz (plus the non-mains lines 572, 575, 739 Hz). Harmonics are only notched where detected (`maxmeanratio`). In the test file the 49 Hz line fell from 6.4e-3 to 3.2e-5 and the 850 Hz line from 4.4e-4 to 2.1e-6; broadband levels are unchanged.
+
+### Sferic detection
+- New `sferics.py`: event-based sferic detector with per-stroke splitting, sub-sample peak time, amplitude, SNR, duration and B-field azimuth; catalog CSV writer; event-based removal mask (`remove_peaks.method: "events"`, experimental) and label generation.
+- `sferic_detection.write_catalog` writes a per-file CSV catalog.
+- `scripts/export_sferic_training.py` exports labelled windows for model training.
+- `make_filtered_signal(..., sferics=False)` returns the signal before sferic removal.
+- `tests/test_sferics.py`: synthetic tests (run with pytest or by calling the test functions).
+- See `docs/sferics.md` for algorithm, caveats on timing and the density of events.

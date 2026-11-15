@@ -59,3 +59,7 @@ The script will automatically read `config.json`, process all matching files fro
 Non-finite values (empty spectra) are stored as the CDF fill value `-1e31`.
 
 Bands removed by the transmitter filter (more than 20 dB attenuation) are written as fill values in BSUM, ellipticity, tau and Dp2 for the spectra overlapping the block in which they were notched (`general.fill_notched_bands`, default true).
+
+## Sferic detection and catalogs
+
+See [docs/sferics.md](docs/sferics.md): event-based detector (`sferics.py`), CSV catalogs of detected sferics (`sferic_detection.write_catalog`), training-set export (`scripts/export_sferic_training.py`) and the experimental `remove_peaks.method: "events"`.

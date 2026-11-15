@@ -1,0 +1,66 @@
+# Sferic detection, catalogs and training data
+
+`src/pwing_filtering/sferics.py` is an event-based detector, separate from the
+adaptive removal filter (`removepeakvalues.py`). The adaptive filter removes whatever
+fraction of the data you ask for (`sfericlosspercent`); the detector finds *individual*
+sferics regardless of how many there are and measures them.
+
+## Algorithm
+1. Zero-phase 4th-order Butterworth band-pass (default 1.5-15 kHz) of both channels,
+   applied to the signal after the power-line and transmitter filters.
+2. Envelope of the horizontal field vector: `sqrt(|a_NS|^2 + |a_EW|^2)` with `a` the analytic signal.
+3. Noise sigma from a low quantile (25%) of the envelope in 0.25 s blocks (robust against
+   the sferics themselves; for Gaussian noise `env^2 ~ sigma^2 chi2(4)`).
+4. Hysteresis threshold: runs above `k_edge` (3) sigma that contain a peak above `k_detect` (6.5) sigma.
+5. Bursts are split into one event per stroke at the valleys between prominent envelope
+   peaks (`split_*` parameters).
+6. Per event: onset/end, sub-sample peak time, 50% rise time, peak amplitude [V], SNR,
+   energy, azimuth of the B-field axis (PCA of NS/EW around the peak) and linearity.
+
+Validation on synthetic data (`tests/test_sferics.py`): no false alarms on 60 s of noise,
+all injected sferics found, timing scatter ~20 us, azimuth error ~1.6 deg, 112/112
+strokes of multi-stroke bursts recovered (77/112 without splitting).
+
+## Catalog
+`sferic_detection.write_catalog: true` in `config.json` writes
+`<catalog_dir>/<file>_sferics.csv` per input file (default `<output_dir>/sferics/`).
+Columns: `t_peak_utc`, `t_50_utc`, `t_onset_utc` (UTC, microsecond resolution),
+`t_peak_s` (seconds since first sample), `duration_ms`, `peak_V`, `snr`, `energy_V2s`,
+`b_az_deg` (azimuth of the field axis, clockwise from North, 0-180), `bearing_mod180_deg`
+(`b_az + 90`, direction of the source modulo 180), `linearity`.
+
+## Things to know before using the catalog for timing or source studies
+* **Time base.** UTC time = file header time + sample index / 40 kHz. The header has 1 ms
+  resolution and the nominal sampling rate is assumed exact (the reader contains a note that
+  the stored rate is wrong). Neither has been verified against an absolute reference.
+  File start times differ between stations by up to ~1 s (e.g. OUJ 21:00:00.190,
+  KAP 21:00:01.138), so the header time is the only way to align them.
+* **`t_peak` has a waveform-dependent bias** relative to the true onset of the discharge
+  (about +80 us for a 6 kHz damped oscillation in the synthetic test) with ~20 us scatter.
+  A constant bias does not matter when you look for a station clock offset of milliseconds or
+  more; compare residual *distributions* rather than single events. `t_50` is a second proxy.
+* **Propagation.** ~3.3 us per km at c; VLF group velocity in the Earth-ionosphere waveguide is
+  slightly lower and frequency dependent, so long paths disperse the waveform (also
+  shifting the envelope peak).
+* **Bearing.** The 180 deg ambiguity of a magnetic-only measurement is not resolved, and the
+  sensor orientation (NS channel sign, North alignment) is assumed from the reader's comment,
+  not checked.
+* **Density.** At OUJ/KAP/MOS/KAG on 2024-08-20 21-23 UT the detector finds 100-400 events per
+  second (46-58% of the time lies inside event extents at SNR >= 6.5), so nearest-neighbour
+  matching between stations or against a lightning list has a high chance-coincidence rate.
+  Match with distance/bearing constraints and use the strongest events.
+
+## Training data
+`scripts/export_sferic_training.py FILES --out set.npz` cuts fixed windows
+(default 0.1 s) around events and from background and saves per-sample labels. The labels
+are *weak* (they come from this detector); events weaker than `--label-min-snr` (15) count as
+background. Because sferics are so dense here, windows free of labelled samples are rare:
+at `--label-min-snr 15` only ~100-250 of 500 requested background windows exist per file, at 25
+about 230-650. See the script docstring for the array layout.
+
+## Removal with the detector (experimental)
+`remove_peaks.method: "events"` builds the removal mask from the detected events
+(`events_pad_before_s`, `events_pad_after_s`, `events_min_snr`) instead of the adaptive threshold.
+With all events removed this discards far more than 30% of the data in dense conditions
+(65% of the output became fill values in the OUJ test) - use `events_min_snr` to restrict it.
+The default remains `"adaptive"`.

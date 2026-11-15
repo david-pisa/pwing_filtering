@@ -238,9 +238,20 @@
         "correctprloss": true,
         "prlossresetlimit": 0.5,
         "losstolerance": 1.0,
-        "roundingwidth_s": 0.001
+        "roundingwidth_s": 0.001,
+        "method": "adaptive"
     },
     "calibration": {
         "nT_per_V": null
+    },
+    "sferic_detection": {
+        "write_catalog": false,
+        "catalog_dir": "",
+        "band": [
+            1500,
+            15000
+        ],
+        "k_detect": 6.5,
+        "k_edge": 3.0
     }
 }
