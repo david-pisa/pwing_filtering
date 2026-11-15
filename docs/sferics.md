@@ -45,8 +45,9 @@ Columns: `t_peak_utc`, `t_50_utc`, `t_onset_utc` (UTC, microsecond resolution),
 * **Bearing.** The 180 deg ambiguity of a magnetic-only measurement is not resolved, and the
   sensor orientation (NS channel sign, North alignment) is assumed from the reader's comment,
   not checked.
-* **Density.** At OUJ/KAP/MOS/KAG on 2024-08-20 21-23 UT the detector finds 100-400 events per
-  second (46-58% of the time lies inside event extents at SNR >= 6.5), so nearest-neighbour
+* **Density.** In the 52 test files (OUJ, KAP, MOS, KAG, ATH, ANG; 2022-2024) the detector finds
+  150-440 events per second (23-54% of the time lies inside event extents at SNR >= 6.5; KAP is the
+  densest, ATH and OUJ 2024-12-31 the sparsest), so nearest-neighbour
   matching between stations or against a lightning list has a high chance-coincidence rate.
   Match with distance/bearing constraints and use the strongest events.
 
