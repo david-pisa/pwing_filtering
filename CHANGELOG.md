@@ -36,3 +36,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - `get_smx` now returns a proper one-sided PSD (window-power normalised, unit^2/Hz). BSUM values are ~6.5x larger than before (old normalisation was not a PSD); polarization parameters are unaffected.
+
+### Sferic filter (`removepeakvalues`)
+- Threshold search is now a bisection instead of a tiny fixed-step iteration, which failed to converge in 6 of 8 blocks (sferic filter was silently skipped). Converges in all blocks of the test file and is ~4x faster.
+- Mask edges are smoothed (`roundingbeeta`, new `roundingwidth_s`, default 1 ms) without un-removing any detected sferic.
+- Power-loss correction implemented (`correctprloss`, `prlossresetlimit`): `get_smx(..., mask=, resetlimit=)` scales every FFT segment by 1/(remaining power fraction) and excludes segments below the reset limit from the block average; blocks with no valid segment become fill values.
+- Per-block `rempeakvalue` and data loss are logged (`saverempeakvalue`).
+- Removed obsolete keys `corrstep`, `lossestim`; added `losstolerance`, `roundingwidth_s`. `removepeakvalues(..., return_mask=True)` additionally returns the mask and threshold (default return value unchanged).

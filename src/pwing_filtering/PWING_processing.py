@@ -54,15 +54,26 @@ def get_logger(log_file):
         logger.addHandler(ch)
     return logger
 
-def get_smx(wave, stime, fftlen=1024, nmax=32768):
+def get_smx(wave, stime, fftlen=1024, nmax=32768, mask=None, resetlimit=0.5):
+    """Spectral matrices from overlapping Hann-windowed FFTs, averaged over blocks of nmax samples.
+
+    mask: optional per-sample multiplier (0..1) that the sferic filter applied to `wave`.
+    For every FFT segment the remaining power fraction (Hann^2-weighted mean of mask^2)
+    is computed; the segment's spectrum is divided by it (power-loss correction), and
+    segments with less than `resetlimit` remaining are left out of the average. Blocks
+    with no valid segment come out as NaN.
+    """
     fs = 40000. # Hz
     Bx = np.real(wave)
     By = np.imag(wave)
     nsize = len(wave)
     hann = sci.signal.windows.hann(fftlen)
+    hann2 = hann**2
     # scale so that J*conj(J) is the one-sided power spectral density [unit^2/Hz]
-    psd_scale = np.sqrt(2. / (fs * np.sum(hann**2)))
+    psd_scale = np.sqrt(2. / (fs * np.sum(hann2)))
     Freq = sci.fft.fftfreq(fftlen, 1./fs)
+    fftstep = fftlen // 2
+    nseg = (nmax - fftlen) // fftstep + 1
     smx = []
     time = []
     for w in range(0, nsize, nmax // 2):
@@ -70,20 +81,28 @@ def get_smx(wave, stime, fftlen=1024, nmax=32768):
             break
         Bxx = Bx[w:w+nmax]
         Byy = By[w:w+nmax]
-        fftstep = fftlen // 2
-        Jx = np.zeros((fftlen//2, int(nmax / fftstep - 1)), dtype='complex')
-        Jy = np.zeros((fftlen//2, int(nmax / fftstep - 1)), dtype='complex')
-        Jxy = np.zeros((fftlen//2, int(nmax / fftstep - 1)), dtype='complex')
-        for s in range(0, nmax, fftlen // 2):
-            if s+fftlen > nmax:
-                break
-            Jx[:, s // fftstep] = (sci.fft.fft(Bxx[s:s+fftlen] * hann) * psd_scale)[0:fftlen//2]
-            Jy[:, s // fftstep] = (sci.fft.fft(Byy[s:s+fftlen] * hann) * psd_scale)[0:fftlen//2]
-            Jxy[:, s // fftstep] = (np.conjugate(Jy[:, s // fftstep]) * Jx[:, s // fftstep])[0:fftlen//2]
-       
-        av_Jxx = np.real(np.mean(Jx*np.conjugate(Jx), axis=1))
-        av_Jyy = np.real(np.mean(Jy*np.conjugate(Jy), axis=1))
-        av_Jxy = np.mean(Jxy, axis=1)
+        Jx = np.zeros((fftlen//2, nseg), dtype='complex')
+        Jy = np.zeros((fftlen//2, nseg), dtype='complex')
+        gain = np.ones(nseg)    # power-loss correction per segment
+        weight = np.ones(nseg)  # 0 = segment reset (too much data removed)
+        for k in range(nseg):
+            s = k * fftstep
+            Jx[:, k] = (sci.fft.fft(Bxx[s:s+fftlen] * hann) * psd_scale)[0:fftlen//2]
+            Jy[:, k] = (sci.fft.fft(Byy[s:s+fftlen] * hann) * psd_scale)[0:fftlen//2]
+            if mask is not None:
+                m = mask[w+s:w+s+fftlen]
+                frac = np.sum(hann2 * m**2) / np.sum(hann2)
+                if frac < resetlimit or frac <= 0.:
+                    weight[k] = 0.
+                else:
+                    gain[k] = 1. / frac
+        Jxy = np.conjugate(Jy) * Jx
+        gw = gain * weight
+        wsum = np.sum(weight)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            av_Jxx = np.real(np.sum(Jx*np.conjugate(Jx) * gw, axis=1)) / wsum
+            av_Jyy = np.real(np.sum(Jy*np.conjugate(Jy) * gw, axis=1)) / wsum
+            av_Jxy = np.sum(Jxy * gw, axis=1) / wsum
         sm = np.zeros((fftlen//2,2,2), dtype='complex')
         sm[:, 0, 0] = av_Jxx
         sm[:, 1, 1] = av_Jyy
@@ -315,6 +334,7 @@ def make_filtered_signal(ang, config, logger):
     npad = int(np.floor(overlap * fs))
     edges = sci.signal.windows.kaiser(2 * ntaper + 1, 10)
     sigi = np.zeros((datalen), dtype='complex')
+    mask = np.ones(datalen, dtype='float32') # total sferic-removal multiplier
     plhr_state = {} # keeps the last mains-frequency correction between blocks
     for s in range(0, datalen, nstep):
         lo = max(0, s - npad)
@@ -328,10 +348,11 @@ def make_filtered_signal(ang, config, logger):
             dat[-ntaper:] *= edges[ntaper + 1:]
         a = PLHRfilter(dat, config.get("plhr_filter", {}), logger, state=plhr_state)
         b = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger)
-        c = removepeakvalues(b, config.get("remove_peaks", {}), logger)
+        c, m, _ = removepeakvalues(b, config.get("remove_peaks", {}), logger, return_mask=True)
         keep = min(nstep, datalen - s)
         sigi[s:s+keep] = c[s-lo:s-lo+keep]
-    return sigi
+        mask[s:s+keep] = m[s-lo:s-lo+keep]
+    return sigi, mask
 
 def process_single_file(args):
     ang_file, config = args
@@ -339,8 +360,13 @@ def process_single_file(args):
     fs = 40000. # Hz
     data = read_pwing_data(ang_file)
     dt64 = data[0]
-    sigi = make_filtered_signal(data, config, logger)
-    SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535)
+    sigi, mask = make_filtered_signal(data, config, logger)
+    rp = config.get("remove_peaks", {})
+    if rp.get("correctprloss", True) and rp.get("removepeakvalues", True):
+        SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535, mask=mask,
+                                  resetlimit=rp.get("prlossresetlimit", 0.5))
+    else:
+        SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535)
     ell, tau, Dp2, Dl2, Dc2 = get_stokes(SM)
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
     BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1]) # V^2/Hz

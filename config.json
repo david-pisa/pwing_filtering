@@ -167,14 +167,14 @@
         "saverempeakvalue": true,
         "sfericlosspercent": 30,
         "rempvlimit": 0.01,
-        "corrstep": 0.0001,
         "trackcounterlimit": 500,
         "detectingdivision_factor": 0.0025,
         "bgrdivision_factor": 0.05,
         "roundingbeeta": 10,
         "correctprloss": true,
-        "lossestim": true,
-        "prlossresetlimit": 0.5
+        "prlossresetlimit": 0.5,
+        "losstolerance": 1.0,
+        "roundingwidth_s": 0.001
     },
     "calibration": {
         "nT_per_V": null
