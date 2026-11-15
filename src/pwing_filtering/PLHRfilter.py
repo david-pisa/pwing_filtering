@@ -3,7 +3,7 @@ import scipy
 import scipy.signal
 import scipy.fft as scifft
 
-def PLHRfilter(sig, config, logger, fs=40000.):
+def PLHRfilter(sig, config, logger, fs=40000., state=None):
     '''
     DO NOT BELIEVE THAT IT ALWAYS FILTERS ALL LINES AS YOUR WISH. IT CAN BE
     DISTURBED BY YOUR OWN NOISE, SUDDEN CHANGES IN PLHR FREQUENCIES,
@@ -18,7 +18,7 @@ def PLHRfilter(sig, config, logger, fs=40000.):
     prevcorrfactor = config.get("prevcorrfactor", 1)
     taperingband = config.get("taperingband", 10)
     rejectbeeta = config.get("rejectbeeta", 20)
-    correctPLHRfilterlosses = config.get("correctplhrfilterlosses", 1)
+    # config key 'correctplhrfilterlosses' is not implemented
     '''
     %
     % Checking the real powerline frequency and making correction to the
@@ -31,36 +31,61 @@ def PLHRfilter(sig, config, logger, fs=40000.):
     %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
     '''   
 # defining powerline harmonic frequencies to be filtered
-    # Only the nominal frequencies in plchecklines are checked/notched; the
-    # filtermode/checkband/prevcorrfactor/correctplhrfilterlosses/plhrmaxline
-    # options are currently not implemented.
-    
+    deltaPLH = 100 if filtermode == 2 else 50 # spacing of the filtered harmonics [Hz]
+
     Pfft = scifft.fft(sig)
     Pfft2 = np.abs(Pfft)**2
     dF = fs / len(sig)
-    dF_half = dF / 2.
     taperstep = 2*int((0.5*(taperingband)/dF))
+    nhalf = len(sig) // 2
     logger.debug(f'FFTLEN={len(sig)},dF={dF},taperstep:{taperstep}')
 
-    
-    
-    
-       
-    for i, f in enumerate(PLchecklines):
-        center_ind = int(round(f / dF))
-        if center_ind >= len(sig) // 2:
-            logger.warning(f'Warning: Frequency {f} out of bounds or not found.')
+    lines = [f for f in PLchecklines if f <= PLHRmaxline]
+    # harmonics of the mains frequency; the other lines are non-mains and are
+    # notched at their nominal frequency only
+    is_harm = [(f % deltaPLH) == 0 for f in lines]
+
+    # --- Mains frequency tracking -------------------------------------------
+    # For each harmonic find the strongest peak within +-checkband Hz of the
+    # nominal frequency. peak/nominal estimates f_mains/f_nominal; the median
+    # over the detected harmonics is the correction factor applied to all
+    # harmonic lines. If nothing is detected the previous value is used.
+    ratios = []
+    halfband = int(round(checkband / dF))
+    for f, harm in zip(lines, is_harm):
+        if not harm:
             continue
+        c_ind = int(round(f / dF))
+        lo, hi = c_ind - halfband, c_ind + halfband + 1
+        if lo < 1 or hi >= nhalf:
+            continue
+        band = Pfft2[lo:hi]
+        if np.max(band) / np.mean(band) > maxmeanratio:
+            ratios.append((lo + np.argmax(band)) * dF / f)
+    if ratios:
+        corrfactor = float(np.median(ratios))
+    elif state is not None:
+        corrfactor = state.get("corrfactor", prevcorrfactor)
+    else:
+        corrfactor = prevcorrfactor
+    if state is not None:
+        state["corrfactor"] = corrfactor
+    logger.debug(f'PLHR correction factor={corrfactor:.6f} (mains={50*corrfactor:.4f} Hz, {len(ratios)} harmonics detected)')
+
+    for f, harm in zip(lines, is_harm):
+        fc = f * corrfactor if harm else f
+        center_ind = int(round(fc / dF))
         f0 = center_ind - taperstep // 2
         f1 = center_ind + taperstep // 2 + 1
-        logger.debug(f'Checking line at f={f} ({f0}-{f1}) Hz')
-        #checkbandpower[i, 0:(f1-f0)] = Pfft2[f0:f1]
+        if f0 < 1 or f1 >= nhalf:
+            logger.warning(f'Warning: Frequency {fc:.2f} out of bounds or not found.')
+            continue
+        logger.debug(f'Checking line at f={fc:.2f} ({f0}-{f1} bins)')
         if np.max(Pfft2[f0:f1])/np.mean(Pfft2[f0:f1]) > maxmeanratio:
-            #Pcorrfactor.append(checkbandcenterind(PLcheck)-halfbandstep+maxcheckbandind(PLcheck))*PLdeltafreq/PLchecklines(PLcheck)# forming correction factor
             PLrejectwindow=1.-(scipy.signal.windows.kaiser((f1-f0),rejectbeeta))
             Pfft[f0:f1] *= PLrejectwindow
             Pfft[len(Pfft)-f1+1:len(Pfft)-f0+1] *= PLrejectwindow
-    
+
     vlfdata = scifft.ifft(Pfft)
-    
+
     return vlfdata

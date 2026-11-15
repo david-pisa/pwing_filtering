@@ -175,5 +175,8 @@
         "correctprloss": true,
         "lossestim": true,
         "prlossresetlimit": 0.5
+    },
+    "calibration": {
+        "nT_per_V": null
     }
 }

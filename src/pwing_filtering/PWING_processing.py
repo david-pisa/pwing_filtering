@@ -60,6 +60,8 @@ def get_smx(wave, stime, fftlen=1024, nmax=32768):
     By = np.imag(wave)
     nsize = len(wave)
     hann = sci.signal.windows.hann(fftlen)
+    # scale so that J*conj(J) is the one-sided power spectral density [unit^2/Hz]
+    psd_scale = np.sqrt(2. / (fs * np.sum(hann**2)))
     Freq = sci.fft.fftfreq(fftlen, 1./fs)
     smx = []
     time = []
@@ -75,8 +77,8 @@ def get_smx(wave, stime, fftlen=1024, nmax=32768):
         for s in range(0, nmax, fftlen // 2):
             if s+fftlen > nmax:
                 break
-            Jx[:, s // fftstep] = (sci.fft.fft(Bxx[s:s+fftlen] * hann * 2.) / (Freq[1] * fftlen))[0:fftlen//2]
-            Jy[:, s // fftstep] = (sci.fft.fft(Byy[s:s+fftlen] * hann * 2.) / (Freq[1] * fftlen))[0:fftlen//2]
+            Jx[:, s // fftstep] = (sci.fft.fft(Bxx[s:s+fftlen] * hann) * psd_scale)[0:fftlen//2]
+            Jy[:, s // fftstep] = (sci.fft.fft(Byy[s:s+fftlen] * hann) * psd_scale)[0:fftlen//2]
             Jxy[:, s // fftstep] = (np.conjugate(Jy[:, s // fftstep]) * Jx[:, s // fftstep])[0:fftlen//2]
        
         av_Jxx = np.real(np.mean(Jx*np.conjugate(Jx), axis=1))
@@ -120,10 +122,12 @@ def get_stokes(sm):
     V = 2. * np.imag(Jxy)
     #-=
     tau = 0.5 * np.arctan2(U, Q) # (-90, 90] deg, full quadrant range
-    ellip = np.tan(0.5 * np.arcsin(V/np.sqrt(Q**2 + U**2 + V**2)))
-    Dp2 = np.sqrt(Q**2 + U**2 + V**2) / S
-    Dl2 = np.sqrt(Q**2 + U**2) / S
-    Dc2 = V / S
+    with np.errstate(divide='ignore', invalid='ignore'):
+        ellip = np.tan(0.5 * np.arcsin(np.clip(V/np.sqrt(Q**2 + U**2 + V**2), -1., 1.)))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        Dp2 = np.sqrt(Q**2 + U**2 + V**2) / S
+        Dl2 = np.sqrt(Q**2 + U**2) / S
+        Dc2 = V / S
     #
     #ellip *= -1.
     #Dc2 *= -1.
@@ -152,7 +156,19 @@ def add_istp_var(cdf, var_name, rec_vary, data, catdesc, fieldnam, units, vartyp
     if scaletyp is not None:
         cdf.write_attribute(var_name, 'SCALETYP', scaletyp)
 
-def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, station_cfg):
+FILLVAL = -1e31
+
+def apply_fillval(arr):
+    # replace NaN/inf (e.g. empty spectra, zeroed data) by the CDF fill value
+    arr = np.array(arr, dtype='float64')
+    arr[~np.isfinite(arr)] = FILLVAL
+    return arr
+
+def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, station_cfg, bsum_units="V^2/Hz"):
+    BSUM, ell, tau, Dp2 = (apply_fillval(a) for a in (BSUM, ell, tau, Dp2))
+    # VALIDMAX must come from valid data only
+    bsum_valid = BSUM[BSUM != FILLVAL]
+    bsum_max = float(bsum_valid.max()) if bsum_valid.size else 0.0
     ds = xr.Dataset(
     {
         "BSUM": xr.DataArray(
@@ -163,13 +179,13 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
                 "CATDESC": "Sum of B-field Power",
                 "FIELDNAM": "BSUM",
                 "VAR_TYPE": "data",
-                "UNITS": "V^2/Hz",
-                "FILLVAL": -1e31,
+                "UNITS": bsum_units,
+                "FILLVAL": FILLVAL,
                 "DEPEND_0": "Epoch",
                 "DEPEND_1": "Frequency",
                 "DISPLAY_TYPE": "spectrogram",
                 "VALIDMIN": 0.0,
-                "VALIDMAX": float(np.nanmax(BSUM)),
+                "VALIDMAX": bsum_max,
                 "FORMAT": "F10.2",
                 "SCALETYP": "log"
             },
@@ -183,7 +199,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
                 "FIELDNAM": "ELL",
                 "VAR_TYPE": "data",
                 "UNITS": "none",
-                "FILLVAL": -1e31,
+                "FILLVAL": FILLVAL,
                 "DEPEND_0": "Epoch",
                 "DEPEND_1": "Frequency",
                 "DISPLAY_TYPE": "spectrogram",
@@ -202,7 +218,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
                 "FIELDNAM": "TAU",
                 "VAR_TYPE": "data",
                 "UNITS": "deg",
-                "FILLVAL": -1e31,
+                "FILLVAL": FILLVAL,
                 "DEPEND_0": "Epoch",
                 "DEPEND_1": "Frequency",
                 "DISPLAY_TYPE": "spectrogram",
@@ -221,7 +237,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
                 "FIELDNAM": "DOP",
                 "VAR_TYPE": "data",
                 "UNITS": "none",
-                "FILLVAL": -1e31,
+                "FILLVAL": FILLVAL,
                 "DEPEND_0": "Epoch",
                 "DEPEND_1": "Frequency",
                 "DISPLAY_TYPE": "spectrogram",
@@ -242,7 +258,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
                 "FIELDNAM": "Frequency",
                 "VAR_TYPE": "support_data",
                 "UNITS": "Hz",
-                "FILLVAL": -1e31,
+                "FILLVAL": FILLVAL,
                 "VALIDMIN": float(np.nanmin(freq)),
                 "VALIDMAX": float(np.nanmax(freq)),
                 "FORMAT": "E8.2"
@@ -256,7 +272,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
                 "FIELDNAM": "Epoch",
                 "VAR_TYPE": "support_data",
                 "UNITS": "ms",
-                "FILLVAL": -1e31,
+                "FILLVAL": FILLVAL,
                 "FORMAT": "E12.3"
             }
         ),
@@ -299,6 +315,7 @@ def make_filtered_signal(ang, config, logger):
     npad = int(np.floor(overlap * fs))
     edges = sci.signal.windows.kaiser(2 * ntaper + 1, 10)
     sigi = np.zeros((datalen), dtype='complex')
+    plhr_state = {} # keeps the last mains-frequency correction between blocks
     for s in range(0, datalen, nstep):
         lo = max(0, s - npad)
         hi = min(datalen, s + nstep + npad)
@@ -309,7 +326,7 @@ def make_filtered_signal(ang, config, logger):
             dat[:ntaper] *= edges[:ntaper]
         if hi < datalen:
             dat[-ntaper:] *= edges[ntaper + 1:]
-        a = PLHRfilter(dat, config.get("plhr_filter", {}), logger)
+        a = PLHRfilter(dat, config.get("plhr_filter", {}), logger, state=plhr_state)
         b = attenuateVLFstations(a, config.get("attenuate_vlf", {}), logger)
         c = removepeakvalues(b, config.get("remove_peaks", {}), logger)
         keep = min(nstep, datalen - s)
@@ -326,11 +343,18 @@ def process_single_file(args):
     SM, freq, times = get_smx(sigi, dt64, fftlen=8192, nmax=65535)
     ell, tau, Dp2, Dl2, Dc2 = get_stokes(SM)
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
-    BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1])
+    BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1]) # V^2/Hz
+    nT_per_V = config.get("calibration", {}).get("nT_per_V")
+    if nT_per_V:
+        BSUM = BSUM * float(nT_per_V)**2 # -> nT^2/Hz (flat, frequency-independent sensitivity)
+        bsum_units = "nT^2/Hz"
+    else:
+        logger.warning("calibration.nT_per_V not set in config: BSUM is left in V^2/Hz")
+        bsum_units = "V^2/Hz"
     odir = config["general"]["output_dir"]
     os.makedirs(odir, exist_ok=True)
     out_path = os.path.join(odir, f"{Path(ang_file).stem}.cdf")
-    save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}))
+    save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}), bsum_units)
     logger.info(f"Processed and saved: {out_path}")
     return out_path
 

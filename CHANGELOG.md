@@ -28,3 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `get_stokes` raises `ValueError` for bad input dimensions.
 - `attenuate_vlf` and `remove_peaks` now honour their `config.json` parameters (previously hard-coded); `removepeakvalues: false` disables the sferic filter.
 - Sferic-filter tracking failure is now logged as a warning instead of silently skipping the filter.
+- NaN/inf in the CDF output are replaced by the fill value (-1e31); VALIDMAX of BSUM is computed from valid data only.
+
+### Added
+- PLHR mains-frequency tracking (median peak/nominal ratio of the 50 Hz harmonics per block, carried between blocks); `filtermode`, `checkband`, `prevcorrfactor`, `plhrmaxline` now used. `correctplhrfilterlosses` is still not implemented.
+- `calibration.nT_per_V` config option; BSUM is written in nT^2/Hz when set.
+
+### Changed
+- `get_smx` now returns a proper one-sided PSD (window-power normalised, unit^2/Hz). BSUM values are ~6.5x larger than before (old normalisation was not a PSD); polarization parameters are unaffected.
