@@ -2,7 +2,7 @@
 
 Usage: python plot_filtered_cdf.py CDF_DIR OUT_DIR
 Fill values (-1e31, notched bands) are shown blank. BSUM is in V^2/Hz unless the
-run used calibration.nT_per_V (then nT^2/Hz).
+run was calibrated (units are read from the CDF).
 """
 import sys
 from pathlib import Path
@@ -29,9 +29,11 @@ def plot_file(path, out):
         d = c.varget(v).astype(float)
         d = np.where(d < -1e30, np.nan, d)
         if log:
+            units = c.varattsget("BSUM").get("UNITS", "")
+            lab = f"BSUM [{units}]"
             d = np.log10(np.where(d > 0, d, np.nan))
             lab += " [log10]"
-            lim = tuple(np.nanpercentile(d, [2, 99.5]))
+            lim = tuple(np.nanpercentile(d[:, f >= 1000.], [2, 99.5]))  # ignore <1 kHz (gain rolls off, noise blows up when calibrated)
         im = ax.pcolormesh(tt, f / 1e3, d.T, cmap=cmap, vmin=lim[0], vmax=lim[1], shading="auto", rasterized=True)
         ax.set_ylabel("f [kHz]")
         fig.colorbar(im, ax=ax, label=lab, pad=0.01)
