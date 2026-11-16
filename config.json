@@ -242,7 +242,25 @@
         "method": "adaptive"
     },
     "calibration": {
-        "nT_per_V": null
+        "nT_per_V": null,
+        "stations": {
+            "ATH": {
+                "table": "calibration/cal_gain_vlf_01-02-03_40kHz.txt",
+                "correction_factor": 1.0
+            },
+            "KAP": {
+                "table": "calibration/cal_gain_vlf_01-02-03_40kHz.txt",
+                "correction_factor": 0.9090909090909091
+            },
+            "ANG": {
+                "table": "calibration/cal_gain_vlf_04-05-06-07-10_40kHz.txt",
+                "correction_factor": 1.0
+            },
+            "OUJ": {
+                "table": "calibration/cal_gain_vlf_04-05-06-07-10_40kHz.txt",
+                "correction_factor": 0.9090909090909091
+            }
+        }
     },
     "sferic_detection": {
         "write_catalog": false,

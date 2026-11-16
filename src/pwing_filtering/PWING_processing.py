@@ -377,6 +377,35 @@ def notched_bins(chunk_bands, freq, ntimes, nstep, nmax):
                 flag[i] |= (freq + df/2 > lo) & (freq - df/2 < hi)
     return flag
 
+def load_gain_table(path):
+    """Amplitude gain table [V/T] as (freq [Hz], gain) from a two-column text file."""
+    p = Path(path)
+    if not p.is_absolute():
+        p = Path(__file__).resolve().parents[2] / p
+    tab = np.loadtxt(p)
+    return tab[:, 0], tab[:, 1]
+
+def calibrate_bsum(BSUM, freq, cal_cfg, station_code, logger):
+    """Convert BSUM from V^2/Hz to nT^2/Hz.
+
+    Frequency-dependent: B[T]^2 = V^2 / (G(f) * correction_factor)^2 with G(f) the
+    amplitude gain [V/T] from the station's table (config calibration.stations.<CODE>:
+    {"table", "correction_factor"}; the same convention as the ISEE IDL code, which
+    multiplies the table by correction_factor). Frequencies outside the table become NaN.
+    Without a table for the station: flat calibration.nT_per_V if given, else V^2/Hz.
+    """
+    st = cal_cfg.get("stations", {}).get(station_code)
+    if st and st.get("table"):
+        f, g = load_gain_table(st["table"])
+        gain = np.interp(freq, f, g, left=np.nan, right=np.nan) * float(st.get("correction_factor", 1.0))
+        return BSUM * 1e18 / gain[None, :]**2, "nT^2/Hz"
+    nT_per_V = cal_cfg.get("nT_per_V")
+    if nT_per_V:
+        logger.warning(f"No gain table for station {station_code}: flat sensitivity nT_per_V used")
+        return BSUM * float(nT_per_V)**2, "nT^2/Hz"
+    logger.warning(f"No calibration for station {station_code}: BSUM is left in V^2/Hz")
+    return BSUM, "V^2/Hz"
+
 def process_single_file(args):
     ang_file, config = args
     logger = get_logger(config["general"]["log_file"])
@@ -418,13 +447,7 @@ def process_single_file(args):
         notched = notched_bins(chunk_bands, freq, len(times), nstep, nmax=65535)
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
     BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1]) # V^2/Hz
-    nT_per_V = config.get("calibration", {}).get("nT_per_V")
-    if nT_per_V:
-        BSUM = BSUM * float(nT_per_V)**2 # -> nT^2/Hz (flat, frequency-independent sensitivity)
-        bsum_units = "nT^2/Hz"
-    else:
-        logger.warning("calibration.nT_per_V not set in config: BSUM is left in V^2/Hz")
-        bsum_units = "V^2/Hz"
+    BSUM, bsum_units = calibrate_bsum(BSUM, freq, config.get("calibration", {}), Path(ang_file).suffix.lstrip(".").upper(), logger)
     odir = config["general"]["output_dir"]
     os.makedirs(odir, exist_ok=True)
     out_path = os.path.join(odir, f"{Path(ang_file).stem}.cdf")

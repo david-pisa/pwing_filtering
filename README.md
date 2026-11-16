@@ -41,7 +41,7 @@ The processing pipeline is entirely driven by `config.json`. Before running the 
 
 - **`general`**: Defines the directories for processing (`input_dir`, `output_dir`, relative to the directory you run from; `output_dir` is created if missing; `chunk_seconds`/`chunk_overlap_s` set the filtering block length and the discarded overlap), the number of CPU cores for parallelization (`num_cpus` where `-1` uses all available cores or leaves one free), and logging parameters.
 - **`station`**: Holds all metadata related to the station and data recording (e.g., station name, project, file search pattern). This metadata is directly embedded into the final NASA CDF files.
-- **`calibration`**: `nT_per_V` is the sensor sensitivity (flat). When set, `BSUM` is written in nT²/Hz; when `null`, it is left in V²/Hz (a warning is logged). **Set this before using BSUM quantitatively.**
+- **`calibration`**: `stations.<CODE>` (file extension, e.g. `OUJ`) gives a gain table `[freq Hz, amplitude gain V/T]` (in `calibration/`) and a `correction_factor` (effective gain = table × factor, as in the ISEE IDL code). `BSUM` is then written in nT²/Hz with a frequency-dependent calibration (B² = V²/G(f)²; frequencies outside the table are fill). Calibrated: ATH, KAP, ANG, OUJ. MOS (no calibration data) and KAG (not in the IDL station list) stay in V²/Hz with a warning, unless the flat fallback `nT_per_V` is set.
 - **`plhr_filter`**, **`attenuate_vlf`**, **`remove_peaks`**: Contains parameters specific to each filtering stage, such as maximum frequencies, tracking levels, notch filter parameters, and lists of known VLF stations to attenuate.
 
 ## Usage
