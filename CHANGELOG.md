@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Frequency-dependent B-field calibration of BSUM (nT²/Hz) from the ISEE gain tables (`calibration/`, `calibration.stations` in `config.json`); verified against the gain tables stored in the ISEE reference CDFs (OUJ, KAP).
+- Single-channel processing (`general.channels`: `"both"`, `"NS"`, `"EW"`): filters and BSUM use only the selected component; ellipticity, tau and Dp2 are written as fill values, sferic catalog `b_az`/`linearity` as NaN.
 
 ## [1.0.0] - 2026-07-07
 

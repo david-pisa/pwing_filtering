@@ -7,7 +7,8 @@
         "debug": false,
         "chunk_seconds": 5,
         "chunk_overlap_s": 0.5,
-        "fill_notched_bands": true
+        "fill_notched_bands": true,
+        "channels": "both"
     },
     "station": {
         "name": "OULUJARVI",

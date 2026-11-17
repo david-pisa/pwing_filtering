@@ -58,6 +58,10 @@ The script will automatically read `config.json`, process all matching files fro
 
 Non-finite values (empty spectra) are stored as the CDF fill value `-1e31`.
 
+### Single-channel processing
+
+`general.channels` selects the components that are processed: `"both"` (default; the complex signal NS + i·EW), `"NS"` or `"EW"`. Use a single channel when the other one is contaminated (e.g. local switched interference on one antenna): with `"both"` every filter decision — PLHR/transmitter line detection, the sferic threshold and the sferic mask — is made from the combined signal, so noise in one component degrades the filtering of the other. In single-channel mode the selected component is filtered as a real signal, `BSUM` is the power of that component only (about half of a two-component BSUM for unpolarized noise; its `CATDESC` and the global attribute `Channels` say which component), `ellipticity`, `tau` and `Dp2` are fill values, and sferic catalogs have `b_az` / `linearity` = NaN.
+
 Bands removed by the transmitter filter (more than 20 dB attenuation) are written as fill values in BSUM, ellipticity, tau and Dp2 for the spectra overlapping the block in which they were notched (`general.fill_notched_bands`, default true).
 
 ## Sferic detection and catalogs

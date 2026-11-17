@@ -184,8 +184,13 @@ def apply_fillval(arr):
     arr[~np.isfinite(arr)] = FILLVAL
     return arr
 
-def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, station_cfg, bsum_units="V^2/Hz"):
+def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, station_cfg, bsum_units="V^2/Hz",
+                channels="both"):
     BSUM, ell, tau, Dp2 = (apply_fillval(a) for a in (BSUM, ell, tau, Dp2))
+    if channels == "both":
+        bsum_desc = "Sum of B-field Power"
+    else:
+        bsum_desc = f"B-field Power of the {channels} component only (single-channel processing)"
     # VALIDMAX must come from valid data only
     bsum_valid = BSUM[BSUM != FILLVAL]
     bsum_max = float(bsum_valid.max()) if bsum_valid.size else 0.0
@@ -196,7 +201,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
             dims=("Epoch", "Frequency"),
             coords={"Frequency": freq, "Epoch": times},
             attrs={
-                "CATDESC": "Sum of B-field Power",
+                "CATDESC": bsum_desc,
                 "FIELDNAM": "BSUM",
                 "VAR_TYPE": "data",
                 "UNITS": bsum_units,
@@ -300,6 +305,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
     attrs={
         "Station": station_cfg.get("name", " "),
         "Sampling_frequency": fs,
+        "Channels": "NS+EW" if channels == "both" else f"{channels} only; ellipticity, tau, Dp2 are fill",
         "Project": station_cfg.get("project", " "),
         "Source_name": station_cfg.get("source_name", " "),
         "Discipline": station_cfg.get("discipline", " "),
@@ -320,11 +326,37 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
     # Export to NASA CDF using cdflib's xarray interface
     cdflib.xarray.xarray_to_cdf(ds, out_path)
 
+CHANNEL_MODES = ("both", "NS", "EW")
+
+def get_channel_mode(config):
+    """general.channels: "both" (default, signal = NS + i EW), "NS" or "EW" (single component).
+
+    Use a single channel when the other one is contaminated: every filter decision
+    (PLHR/transmitter line detection, sferic threshold and mask) is then made from the
+    selected component only. Polarization (ellipticity, tau, Dp2) cannot be computed
+    from one component and is written as fill values.
+    """
+    mode = str(config.get("general", {}).get("channels", "both")).strip()
+    for m in CHANNEL_MODES:
+        if mode.lower() == m.lower():
+            return m
+    raise ValueError(f'general.channels must be one of {CHANNEL_MODES}, got "{mode}"')
+
+def compose_signal(data, mode="both"):
+    """Ch1 (data[0]) = NS, Ch2 (data[1]) = EW.
+    "both": NS + i EW; single channel: the selected component as a real-valued signal
+    (imaginary part zero)."""
+    if mode == "both":
+        return data[0, :] + 1j * data[1, :]
+    return data[0 if mode == "NS" else 1, :].astype('complex')
+
 def make_filtered_signal(ang, config, logger, sferics=True):
     """PLHR + transmitter (+ adaptive sferic) filtering in overlapping blocks.
 
     sferics=False skips the adaptive sferic removal (mask = 1), giving the signal that
     the event-based detector in sferics.py should work on.
+    With general.channels = "NS" or "EW" only that component is filtered; the result is
+    real-valued (returned as complex with zero imaginary part).
     """
     fs = 4e4
     data = ang[-1]
@@ -332,9 +364,9 @@ def make_filtered_signal(ang, config, logger, sferics=True):
     step = gen.get("chunk_seconds", 5.) # s, length of the block that is kept from each filter pass
     overlap = gen.get("chunk_overlap_s", 0.5) # s, extra data filtered on each side and then discarded
     ntaper = 500 # samples of the Kaiser edge taper of an interior chunk boundary
-    # Ch1 - NS direction
-    # Ch2 - EW direction
-    signal = data[0,:] + 1j * data[1, :]
+    mode = get_channel_mode(config)
+    single = mode != "both"
+    signal = compose_signal(data, mode)
     datalen = len(signal)
     nstep = int(np.floor(step * fs))
     npad = int(np.floor(overlap * fs))
@@ -361,6 +393,11 @@ def make_filtered_signal(ang, config, logger, sferics=True):
         else:
             c, m = b, np.ones(len(b))
         keep = min(nstep, datalen - s)
+        if single:
+            # the filters notch symmetric frequency bins, so the output of a real input is
+            # real; drop the round-off imaginary part (and any leak of the band-limited
+            # sferic detector) so that nothing appears in the unused component
+            c = np.real(c)
         sigi[s:s+keep] = c[s-lo:s-lo+keep]
         mask[s:s+keep] = m[s-lo:s-lo+keep]
     return sigi, mask, chunk_bands, nstep
@@ -412,6 +449,9 @@ def process_single_file(args):
     fs = 40000. # Hz
     data = read_pwing_data(ang_file)
     dt64 = data[0]
+    mode = get_channel_mode(config)
+    if mode != "both":
+        logger.info(f"{Path(ang_file).name}: single-channel processing ({mode} only), polarization set to fill")
     rp = config.get("remove_peaks", {})
     sd = config.get("sferic_detection", {})
     method = rp.get("method", "adaptive") # "adaptive" (loss-target threshold) or "events" (detector mask)
@@ -422,6 +462,9 @@ def process_single_file(args):
         if "band" in det_kw:
             det_kw["band"] = tuple(det_kw["band"])
         events, _ = sfx.detect_sferics(sig_pre, fs, **det_kw)
+        if mode != "both": # field direction needs both components
+            events["b_az"] = np.nan
+            events["linearity"] = np.nan
         logger.info(f"Detected {len(events)} sferics in {Path(ang_file).name}")
         if sd.get("write_catalog", False):
             cdir = sd.get("catalog_dir") or os.path.join(config["general"]["output_dir"], "sferics")
@@ -446,7 +489,12 @@ def process_single_file(args):
     if config["general"].get("fill_notched_bands", True):
         notched = notched_bins(chunk_bands, freq, len(times), nstep, nmax=65535)
     tau = np.rad2deg(tau); tau += 90.; tau[np.where(tau < 0)] += 180.
-    BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1]) # V^2/Hz
+    if mode == "both":
+        BSUM = np.real(SM[:,:,0,0] + SM[:,:,1,1]) # V^2/Hz
+    else:
+        # the selected component is in the real part -> Jxx; no polarization from one component
+        BSUM = np.real(SM[:,:,0,0])
+        ell, tau, Dp2, Dl2, Dc2 = (np.full(BSUM.shape, np.nan) for _ in range(5))
     BSUM, bsum_units = calibrate_bsum(BSUM, freq, config.get("calibration", {}), Path(ang_file).suffix.lstrip(".").upper(), logger)
     odir = config["general"]["output_dir"]
     os.makedirs(odir, exist_ok=True)
@@ -454,7 +502,8 @@ def process_single_file(args):
     if notched is not None: # bands removed by the transmitter filter carry no real signal
         for arr in (BSUM, ell, tau, Dp2):
             arr[notched] = np.nan
-    save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}), bsum_units)
+    save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}), bsum_units,
+                channels=mode)
     logger.info(f"Processed and saved: {out_path}")
     return out_path
 
