@@ -20,6 +20,8 @@ import scipy.signal as sg
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src" / "pwing_filtering"))
 import PWING_processing as pp
+sys.path.insert(0, str(ROOT / 'scripts'))
+import check_pps_timing as pps
 
 C_KM_S = 299792.458
 STATIONS = {  # lat, lon (deg E), source of the coordinates
@@ -32,6 +34,8 @@ BAND = (3000., 12000.)
 WH = 600          # half window [samples] = 15 ms
 NB = 4            # samples per block (0.1 ms)
 KNULL = 40
+USE_PPS = True
+SWAPPED = ('MOS', 'KAP')
 BINS = {"d<1500 km": (0, 1500), "1500-4000 km": (1500, 4000), "all 300-6000 km": (0, 6000)}
 
 
@@ -90,11 +94,18 @@ def main(station):
     dist = []
     for f in sorted(glob.glob(str(ROOT / f"tmp/{station}_240820/*.{station}"))):
         dt64, fs, _, _, data = pp.read_pwing_data(f)
+        if station in SWAPPED:    # ISEE: MOS ch1 = EW, ch2 = NS (reverse of the others); KAP behaves the same (found with this test); the reader flipped ch0
+            data = np.vstack([-data[1], -data[0], data[2]])
         fs = 40000.
+        t0_ns = dt64.astype("datetime64[ns]").astype("int64")
+        mod = pps.time_model(data[2], dt64) if (USE_PPS and station in ("KAP", "MOS")) else None
+        if mod:
+            t0_ns, fs = mod
+            print("  pps time model: t0 shift vs header %+.2f ms, rate %.3f Hz" % ((t0_ns - dt64.astype("datetime64[ns]").astype("int64")) / 1e6, fs))
         sos = sg.butter(4, BAND, "bandpass", fs=fs, output="sos")
         a_ns = sg.hilbert(sg.sosfiltfilt(sos, data[0])).astype("complex64")
         a_ew = sg.hilbert(sg.sosfiltfilt(sos, data[1])).astype("complex64")
-        t0 = dt64.astype("datetime64[ns]").astype("int64")
+        t0 = t0_ns
         n = len(a_ns)
         sel = st[(st.t_ns > t0 + 4e7 + 3e10) & (st.t_ns < t0 + n / fs * 1e9 - 4e7 - 3e10)]
         for _, s in sel.iterrows():
@@ -130,9 +141,9 @@ def main(station):
         ax.axvline(0, c="k", ls=":"); ax.set_ylabel("median log(P²/Q²)"); ax.set_title(f"{station}  {name}  N={m.sum()}  peak z={z[j]:.1f} @ {lag[j]:+.2f} ms", fontsize=10)
         ax.legend(frameon=False, fontsize=8)
     axs[-1].set_xlabel("lag from expected arrival t_stroke + d/c [ms]")
-    fig.savefig(ROOT / f"output/figures/timing_stack_{station}_20240820.png", dpi=110)
+    fig.savefig(ROOT / f"output/figures/timing_stack_{station}{"_pps" if USE_PPS and station in ("KAP", "MOS") else ""}_20240820.png", dpi=110)
     pd.DataFrame(out, columns=["station", "bin", "N", "peak_lag_ms", "peak_z", "peak_D"]).to_csv(
-        ROOT / f"output/figures/timing_stack_{station}_20240820.csv", index=False)
+        ROOT / f"output/figures/timing_stack_{station}{"_pps" if USE_PPS and station in ("KAP", "MOS") else ""}_20240820.csv", index=False)
 
 
 if __name__ == "__main__":
