@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pwing_filtering"
-version = "1.0.0"
+version = "2.2"
 description = "PWING VLF Data Processing and Filtering pipeline"
 readme = "README.md"
 requires-python = ">=3.8"

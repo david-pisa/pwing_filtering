@@ -5,24 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-- Frequency-dependent B-field calibration of BSUM (nT²/Hz) from the ISEE gain tables (`calibration/`, `calibration.stations` in `config.json`); verified against the gain tables stored in the ISEE reference CDFs (OUJ, KAP).
-- Single-channel processing (`general.channels`: `"both"`, `"NS"`, `"EW"`): filters and BSUM use only the selected component; ellipticity, tau and Dp2 are written as fill values, sferic catalog `b_az`/`linearity` as NaN.
-
-## [1.0.0] - 2026-07-07
-
-### Added
-- Initial release of the PWING VLF Data Processing and Filtering pipeline.
-- `ANG_processing_v02.py`: Main parallel processing script that reads binary `.ANG` files, processes them, computes Stokes parameters, and outputs NASA CDF files.
-- `PLHRfilter.py`: Filter to dynamically detect and remove Power Line Harmonic Radiation.
-- `attenuateVLFstations.py`: Notch filter for known strong VLF transmitters (e.g., Russian Alpha system) to prevent sidelobe interference.
-- `removepeakvalues.py`: Adaptive sferic filter for removing impulsive atmospheric noise.
-- `requirements.txt`: Specified project dependencies (`cdflib`, `numpy`, `scipy`, `xarray`).
-- `README.md`: Comprehensive documentation on project features, installation, and usage.
-
-## [Unreleased]
+## [2.2] - 2026-12-07
 
 ### Fixed
 - Polarization angle tau now uses `arctan2` (full quadrant); previously folded into +-45 deg.
@@ -37,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - NaN/inf in the CDF output are replaced by the fill value (-1e31); VALIDMAX of BSUM is computed from valid data only.
 
 ### Added
+- Frequency-dependent B-field calibration of BSUM (nT²/Hz) from the ISEE gain tables (`calibration/`, `calibration.stations` in `config.json`); verified against the gain tables stored in the ISEE reference CDFs (OUJ, KAP).
+- Single-channel processing (`general.channels`: `"both"`, `"NS"`, `"EW"`): filters and BSUM use only the selected component; ellipticity, tau and Dp2 are written as fill values, sferic catalog `b_az`/`linearity` as NaN.
+- CDF output options `general.cdf_float32` (store BSUM, ellipticity, tau, Dp2 as CDF_FLOAT) and `general.cdf_compression` (gzip level 0-9); both enabled in the default config (float32, level 6).
+- `plot_filtered_cdf.plot_file`: optional frequency range (`fmin`, `fmax`), logarithmic frequency axis (`logf`), polarization panels masked below a per-frequency BSUM percentile (`mask_pct`) and reversed DOP colormap (`dop_reversed`); defaults unchanged.
+- `__version__` in the `pwing_filtering` package.
 - PLHR mains-frequency tracking (median peak/nominal ratio of the 50 Hz harmonics per block, carried between blocks); `filtermode`, `checkband`, `prevcorrfactor`, `plhrmaxline` now used. `correctplhrfilterlosses` is still not implemented.
 - `calibration.nT_per_V` config option; BSUM is written in nT^2/Hz when set.
 
@@ -61,9 +49,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `plchecklines` now contains every 50 Hz harmonic from 50 to 3850 Hz (plus the non-mains lines 572, 575, 739 Hz). Harmonics are only notched where detected (`maxmeanratio`). In the test file the 49 Hz line fell from 6.4e-3 to 3.2e-5 and the 850 Hz line from 4.4e-4 to 2.1e-6; broadband levels are unchanged.
 
 ### Sferic detection
-- New `sferics.py`: event-based sferic detector with per-stroke splitting, sub-sample peak time, amplitude, SNR, duration and B-field azimuth; catalog CSV writer; event-based removal mask (`remove_peaks.method: "events"`, experimental) and label generation.
+- New `sferics.py`: event-based sferic detector with per-stroke splitting, sub-sample peak time, amplitude, SNR, duration and B-field azimuth; catalog CSV writer; event-based removal mask (`remove_peaks.method: "events"`, see below) and label generation.
 - `sferic_detection.write_catalog` writes a per-file CSV catalog.
 - `scripts/export_sferic_training.py` exports labelled windows for model training.
 - `make_filtered_signal(..., sferics=False)` returns the signal before sferic removal.
 - `tests/test_sferics.py`: synthetic tests (run with pytest or by calling the test functions).
 - See `docs/sferics.md` for algorithm, caveats on timing and the density of events.
+
+### Sferic removal with the detector (`remove_peaks.method: "events"`, now the default)
+- Only rejected parts (merged padded events) whose calibrated RMS of |B| in the detection band is at least `events_min_rms_pT` (1.5 pT) are removed (`sferics.to_tesla`, `sferics.part_rms`).
+- The loss per `chunk_seconds` block is capped at `events_max_loss_percent` (30 %), removing the strongest parts first (`sferics.events_to_mask_capped`).
+- Requires a calibrated station (`calibration.stations.<CODE>` or `nT_per_V`). The `"adaptive"` method is still available.
+
+### PLHR mains-frequency tracking
+- Two passes: coarse estimate from harmonics up to `coarsemaxline` (1 kHz) within `checkband`, then all harmonics within `finecheckband` (3 Hz) of n times the coarse estimate. Keeps high harmonics locked when the grid frequency drifts by ~0.1 Hz. `plchecklines` extended to 8.5 kHz.
+
+### VLF transmitter list
+- Broad MSK entries for 16.4, 17.0 and 18.3 kHz.
+
+### Repository
+- `.gitignore`: ignore the root `tmp/`, `output/` and the `data` symlink.
+
+## [1.0.0] - 2026-07-07
+
+### Added
+- Initial release of the PWING VLF Data Processing and Filtering pipeline.
+- `ANG_processing_v02.py`: Main parallel processing script that reads binary `.ANG` files, processes them, computes Stokes parameters, and outputs NASA CDF files.
+- `PLHRfilter.py`: Filter to dynamically detect and remove Power Line Harmonic Radiation.
+- `attenuateVLFstations.py`: Notch filter for known strong VLF transmitters (e.g., Russian Alpha system) to prevent sidelobe interference.
+- `removepeakvalues.py`: Adaptive sferic filter for removing impulsive atmospheric noise.
+- `requirements.txt`: Specified project dependencies (`cdflib`, `numpy`, `scipy`, `xarray`).
+- `README.md`: Comprehensive documentation on project features, installation, and usage.
