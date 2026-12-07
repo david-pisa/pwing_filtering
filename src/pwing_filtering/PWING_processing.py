@@ -185,8 +185,12 @@ def apply_fillval(arr):
     return arr
 
 def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, station_cfg, bsum_units="V^2/Hz",
-                channels="both"):
+                channels="both", float32=False, compression=0):
+    """float32: store BSUM/ellipticity/tau/Dp2 as CDF_FLOAT (half the size; the fill value
+    -1e31 is representable). compression: CDF gzip level 0 (none) ... 9."""
     BSUM, ell, tau, Dp2 = (apply_fillval(a) for a in (BSUM, ell, tau, Dp2))
+    if float32:
+        BSUM, ell, tau, Dp2 = (a.astype('float32') for a in (BSUM, ell, tau, Dp2))
     if channels == "both":
         bsum_desc = "Sum of B-field Power"
     else:
@@ -324,7 +328,7 @@ def save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, statio
     )
 
     # Export to NASA CDF using cdflib's xarray interface
-    cdflib.xarray.xarray_to_cdf(ds, out_path)
+    cdflib.xarray.xarray_to_cdf(ds, out_path, compression=int(compression))
 
 CHANNEL_MODES = ("both", "NS", "EW")
 
@@ -422,6 +426,19 @@ def load_gain_table(path):
     tab = np.loadtxt(p)
     return tab[:, 0], tab[:, 1]
 
+def station_gain(cal_cfg, station_code):
+    """Amplitude gain (freq [Hz], gain [V/T]) of a station incl. its correction_factor.
+
+    Falls back to the flat calibration.nT_per_V; raises if the station has no calibration.
+    """
+    st = cal_cfg.get("stations", {}).get(station_code)
+    if st and st.get("table"):
+        f, g = load_gain_table(st["table"])
+        return f, g * float(st.get("correction_factor", 1.0))
+    if cal_cfg.get("nT_per_V"):
+        return np.array([0., 1e9]), np.full(2, 1e9 / float(cal_cfg["nT_per_V"]))
+    raise ValueError(f"No calibration for station {station_code}: needed for remove_peaks.events_min_rms_pT")
+
 def calibrate_bsum(BSUM, freq, cal_cfg, station_code, logger):
     """Convert BSUM from V^2/Hz to nT^2/Hz.
 
@@ -461,7 +478,7 @@ def process_single_file(args):
         det_kw = {k: v for k, v in sd.items() if k in sfx.DEFAULTS}
         if "band" in det_kw:
             det_kw["band"] = tuple(det_kw["band"])
-        events, _ = sfx.detect_sferics(sig_pre, fs, **det_kw)
+        events, det_info = sfx.detect_sferics(sig_pre, fs, **det_kw)
         if mode != "both": # field direction needs both components
             events["b_az"] = np.nan
             events["linearity"] = np.nan
@@ -471,11 +488,33 @@ def process_single_file(args):
             os.makedirs(cdir, exist_ok=True)
             sfx.write_catalog(events, os.path.join(cdir, f"{Path(ang_file).stem}_sferics.csv"), dt64, fs)
     if method == "events":
-        strong = events[events["snr"] >= rp.get("events_min_snr", 0.)]
-        logger.info(f"Removing {len(strong)} of {len(events)} sferics (events_min_snr)")
-        mask = sfx.events_to_mask(strong, len(sig_pre), fs,
-                                  pad_before_s=rp.get("events_pad_before_s", 0.0005),
-                                  pad_after_s=rp.get("events_pad_after_s", 0.001))
+        mask_kw = dict(pad_before_s=rp.get("events_pad_before_s", 0.0005),
+                       pad_after_s=rp.get("events_pad_after_s", 0.001))
+        sel = events["snr"] >= rp.get("events_min_snr", 0.)
+        prio = None
+        min_pT = rp.get("events_min_rms_pT")
+        if min_pT is not None:
+            # RMS of |B| [pT] in the detection band over each rejected part (merged padded
+            # events, computed from all detected events); parts below min_pT stay in the data
+            gf, gg = station_gain(config.get("calibration", {}), Path(ang_file).suffix.lstrip(".").upper())
+            ns_pT, ew_pT = sfx.to_tesla(det_info["ns"], det_info["ew"], fs, gf, gg)
+            rms_pT, _, _, _ = sfx.part_rms(events, len(sig_pre), ns_pT, ew_pT, fs, **mask_kw)
+            del ns_pT, ew_pT
+            sel &= rms_pT >= min_pT
+            prio = rms_pT[sel]
+        strong = events[sel]
+        max_loss = rp.get("events_max_loss_percent")
+        if max_loss is None: # no limit: remove every selected event
+            mask = sfx.events_to_mask(strong, len(sig_pre), fs, **mask_kw)
+            nrem = len(strong)
+        else: # remove the strongest events, at most max_loss % of each block
+            mask, rem = sfx.events_to_mask_capped(strong, len(sig_pre), fs, max_loss_percent=max_loss,
+                                                  block_s=config["general"].get("chunk_seconds", 5.),
+                                                  priority=prio, **mask_kw)
+            nrem = int(rem.sum())
+        logger.info(f"Sferic filter (events): removed {nrem} of {len(events)} detected sferics "
+                    f"({len(strong)} selected" + (f", part RMS >= {min_pT:g} pT" if min_pT is not None else "")
+                    + f"), data loss={100 * (1 - mask.mean()):.1f}%")
         sigi = sig_pre * mask
     else:
         sigi, mask, chunk_bands, nstep = make_filtered_signal(data, config, logger)
@@ -503,7 +542,8 @@ def process_single_file(args):
         for arr in (BSUM, ell, tau, Dp2):
             arr[notched] = np.nan
     save_to_cdf(out_path, times, freq, BSUM, ell, tau, Dp2, Dl2, Dc2, fs, config.get("station", {}), bsum_units,
-                channels=mode)
+                channels=mode, float32=config["general"].get("cdf_float32", False),
+                compression=config["general"].get("cdf_compression", 0))
     logger.info(f"Processed and saved: {out_path}")
     return out_path
 

@@ -14,7 +14,8 @@ Branch `devel_claude` (from `devel`). Detailed sferic documentation: `sferics.md
 | Notched bands | `general.fill_notched_bands`: bins attenuated >20 dB by transmitter notches become fill values in BSUM, ellipticity, tau, Dp2 |
 
 ### PLHR filter (`PLHRfilter.py`)
-- Mains-frequency tracking: median peak/nominal ratio over 50 Hz harmonics within `checkband`; state carried between blocks, `prevcorrfactor` as fallback.
+- Mains-frequency tracking, two passes: coarse from harmonics ≤ `coarsemaxline` (1 kHz) within `checkband` (7 Hz), then all harmonics within `finecheckband` (3 Hz) of n·f_coarse; median peak/nominal ratio; state carried between blocks. (Single pass with `plchecklines` up to 8.5 kHz lost lock during ~0.1 Hz grid dips, ANG 2025-01-23 13:12–13:21.)
+- `plchecklines` now up to 8500 Hz (config).
 - `plchecklines` = every 50 Hz harmonic 50–3850 Hz plus 572, 575, 739 Hz (80 entries).
 - `correctplhrfilterlosses` is still **not implemented**.
 
@@ -28,7 +29,7 @@ Branch `devel_claude` (from `devel`). Detailed sferic documentation: `sferics.md
 - Bisection (log space) on the threshold to reach `sfericlosspercent` ± `losstolerance`.
 - Kaiser-smoothed mask edges (`roundingbeeta`, `roundingwidth_s`); smoothing acts only inside the removed region.
 - `return_mask=True` returns `(data, mask, rempeakvalue)`; the mask feeds a power-loss correction in `get_smx` (`correctprloss`, `prlossresetlimit`).
-- `remove_peaks.method`: `"adaptive"` (default) or `"events"` (experimental, based on the detector below).
+- `remove_peaks.method`: `"adaptive"` or `"events"` (detector-based; now used with `events_min_rms_pT` 1.5 and `events_max_loss_percent` 30, see docs/sferics.md).
 
 ## 2. Sferic detector (`sferics.py`, new)
 
@@ -56,7 +57,7 @@ Per event: `i_onset`, `i_end`, `t_peak` (sub-sample), `t_50`, `peak`, `snr`, `en
 - BSUM levels differ by orders of magnitude between stations (different gains) → per-station calibration needed.
 - Sferic catalogs: 8,827,455 events total; events/s: KAG 190, KAP 422, MOS 260, OUJ 304, ATH 151, ANG 274, OUJ_2022 250, OUJ_2024NY 164; 23–54 % of the time lies inside event extents.
 - Event-free training windows are rare (label-min-snr 15: ~0–240 of 500 background windows per file; 25: ~230–650).
-- `remove_peaks.method: "events"` removes too much data in dense conditions (65 % fill in an OUJ test) → experimental only.
+- `remove_peaks.method: "events"` without a threshold removes too much in dense conditions (50–67 % at ANG/OUJ) → use `events_min_rms_pT` (calibrated part RMS) + `events_max_loss_percent`.
 
 ## 4. Absolute timing
 

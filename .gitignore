@@ -26,6 +26,12 @@ share/python-wheels/
 *.egg
 MANIFEST
 
+# Local data and results (repo root only). /data is a symlink to the data disk, so no
+# trailing slash: "data/" matches directories only and would not ignore the link.
+/tmp/
+/output/
+/data
+
 # PyInstaller
 #  Usually these files are written by a python script from a template
 #  before PyInstaller builds the exe, so as to inject date/other infos into it.

@@ -188,6 +188,94 @@ def events_to_mask(events, n, fs=40000., pad_before_s=0.0005, pad_after_s=0.001,
     return keep.astype("float32")
 
 
+def to_tesla(ns, ew, fs, gain_f, gain_g):
+    """Convert band-limited channels [V] to magnetic field [pT] with a gain table.
+
+    gain_g is the amplitude gain [V/T] at frequencies gain_f [Hz]; the spectrum of
+    ns + i*ew is divided by G(|f|). Bins outside the table are set to zero (the input
+    is band-limited well inside it). Returns (ns_pT, ew_pT).
+    """
+    x = np.fft.fft(np.asarray(ns) + 1j * np.asarray(ew))
+    f = np.abs(np.fft.fftfreq(len(x), 1. / fs))
+    g = np.interp(f, gain_f, gain_g, left=np.inf, right=np.inf)
+    x = np.fft.ifft(x / g) * 1e12
+    return x.real, x.imag
+
+
+def part_rms(events, n, ns, ew, fs=40000., pad_before_s=0.0005, pad_after_s=0.001, **_):
+    """RMS of |B| over the rejected part containing each event.
+
+    A rejected part is a contiguous run of the padded event intervals (overlapping or
+    touching events merge into one part, as in events_to_mask without the edge
+    smoothing). ns, ew are the band-limited channels in the unit the RMS is wanted in
+    (e.g. pT from to_tesla). Returns (rms_per_event, part_start, part_len, part_rms).
+    """
+    if len(events) == 0:
+        z = np.zeros(0)
+        return z, z.astype(int), z.astype(int), z
+    nb, na = int(round(pad_before_s * fs)), int(round(pad_after_s * fs))
+    d = np.zeros(n + 1, dtype=np.int32)
+    np.add.at(d, np.maximum(0, events["i_onset"] - nb), 1)
+    np.add.at(d, np.minimum(n, events["i_end"] + na), -1)
+    rej = np.cumsum(d[:-1]) > 0
+    e = np.diff(np.r_[0, rej.astype(np.int8), 0])
+    s0, s1 = np.flatnonzero(e == 1), np.flatnonzero(e == -1)
+    c = np.r_[0., np.cumsum(np.asarray(ns, float)**2 + np.asarray(ew, float)**2)]
+    prms = np.sqrt((c[s1] - c[s0]) / (s1 - s0))
+    k = np.searchsorted(s0, np.maximum(0, events["i_onset"] - nb), side="right") - 1
+    return prms[k], s0, s1 - s0, prms
+
+
+def events_to_mask_capped(events, n, fs=40000., max_loss_percent=30., block_s=5., priority=None, **mask_kw):
+    """Removal mask from events with the data loss limited to max_loss_percent per block.
+
+    Every block of block_s seconds is handled separately: if removing all its events
+    (assigned by onset) would cost more than max_loss_percent of the block, only the
+    strongest events are removed, as many as fit under the limit. Strength is
+    ``priority`` (array over events, e.g. part_rms) or the snr if None. Blocks
+    without events lose nothing. Returns (mask, removed) with removed a boolean array
+    over events.
+    """
+    mask = np.ones(n, dtype="float32")
+    removed = np.zeros(len(events), dtype=bool)
+    if len(events) == 0:
+        return mask, removed
+    prio = events["snr"] if priority is None else np.asarray(priority)
+    nblk = max(1, int(round(block_s * fs)))
+    pad = int(round((mask_kw.get("pad_after_s", 0.001) + mask_kw.get("smooth_s", 0.001)) * fs)) + 1
+    for b0 in range(0, n, nblk):
+        b1 = min(n, b0 + nblk)
+        idx = np.flatnonzero((events["i_onset"] >= b0) & (events["i_onset"] < b1))
+        if len(idx) == 0:
+            continue
+        idx = idx[np.argsort(-prio[idx], kind="stable")]     # strongest first
+        lo, hi = max(0, b0 - pad), min(n, b1 + pad)
+        loc = events[idx].copy()
+        loc["i_onset"] -= lo; loc["i_end"] -= lo
+
+        def local(k):
+            return events_to_mask(loc[:k], hi - lo, fs, **mask_kw)
+
+        def loss(m):
+            return 100. * (1. - m[b0 - lo:b1 - lo].mean())
+
+        k = len(idx)
+        m = local(k)
+        if loss(m) > max_loss_percent:                        # loss grows with k -> bisection
+            a, b = 0, k                                       # loss(a) <= limit < loss(b)
+            while b - a > 1:
+                c = (a + b) // 2
+                if loss(local(c)) <= max_loss_percent:
+                    a = c
+                else:
+                    b = c
+            k = a
+            m = local(k)
+        mask[lo:hi] = np.minimum(mask[lo:hi], m)
+        removed[idx[:k]] = True
+    return mask, removed
+
+
 def events_to_labels(events, n, fs=40000., pad_s=0.0002):
     """Per-sample binary label (uint8) marking detected sferic extents."""
     y = np.zeros(n, dtype="uint8")

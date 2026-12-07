@@ -69,3 +69,30 @@ def test_mask_zeroes_events():
     i = int(ev["t_peak"][0] * FS)
     assert m[i] == 0. and m[0] == 1.
     assert SF.events_to_labels(ev, len(y), FS)[i] == 1
+
+
+def test_part_rms_merges_and_measures():
+    n, fs = 40000, 40000.
+    ev = np.zeros(3, SF.EVENT_DTYPE)
+    ev["i_onset"] = [1000, 1050, 20000]; ev["i_end"] = [1040, 1100, 20040]; ev["snr"] = [10, 20, 30]
+    ns = np.zeros(n); ew = np.zeros(n)
+    ns[900:1200] = 2.0; ew[19000:21000] = 1.0
+    r, s, l, prms = SF.part_rms(ev, n, ns, ew, fs, pad_before_s=0.0005, pad_after_s=0.001)
+    assert len(s) == 2                                   # first two events merge
+    assert r[0] == r[1] and np.isclose(prms[1], 1.0)
+    assert np.isclose(r[0], 2.0)
+
+
+def test_to_tesla_flat_gain():
+    fs = 40000.; t = np.arange(4000) / fs
+    ns = np.sin(2 * np.pi * 5000 * t); ew = np.zeros_like(ns)
+    a, b = SF.to_tesla(ns, ew, fs, np.array([0., 20000.]), np.array([2e12, 2e12]))  # 2 V/pT
+    assert np.allclose(a, ns / 2, atol=1e-9) and np.allclose(b, 0, atol=1e-9)
+
+
+def test_capped_mask_uses_priority():
+    n, fs = 200000, 40000.
+    ev = np.zeros(2, SF.EVENT_DTYPE)
+    ev["i_onset"] = [1000, 100000]; ev["i_end"] = [40000, 140000]; ev["snr"] = [50, 10]
+    _, rem = SF.events_to_mask_capped(ev, n, fs, max_loss_percent=30, block_s=5., priority=np.array([1., 5.]))
+    assert rem.tolist() == [False, True]

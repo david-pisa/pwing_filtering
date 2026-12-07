@@ -59,9 +59,28 @@ background. Because sferics are so dense here, windows free of labelled samples 
 at `--label-min-snr 15` only ~100-250 of 500 requested background windows exist per file, at 25
 about 230-650. See the script docstring for the array layout.
 
-## Removal with the detector (experimental)
-`remove_peaks.method: "events"` builds the removal mask from the detected events
-(`events_pad_before_s`, `events_pad_after_s`, `events_min_snr`) instead of the adaptive threshold.
-With all events removed this discards far more than 30% of the data in dense conditions
-(65% of the output became fill values in the OUJ test) - use `events_min_snr` to restrict it.
-The default remains `"adaptive"`.
+## Removal with the detector
+`remove_peaks.method: "events"` builds the removal mask from the detected events instead of
+the adaptive threshold. Keys in `remove_peaks`:
+
+| key | meaning |
+|---|---|
+| `events_pad_before_s`, `events_pad_after_s` | padding of each event (0.5 ms / 1 ms) |
+| `events_min_snr` | drop events below this detector SNR (default 0) |
+| `events_min_rms_pT` | remove only *rejected parts* whose RMS of \|B\| in the detection band is at least this value [pT] |
+| `events_max_loss_percent` | upper limit of the data loss per `chunk_seconds` block; if exceeded, the strongest parts (highest RMS, else SNR) are removed first |
+
+A rejected part is a contiguous run of padded events (overlapping events merge). Its RMS is
+computed after converting the band-limited channels to pT with the station's gain table
+(`calibration.stations.<CODE>`, incl. `correction_factor`; `sferics.to_tesla`), so the
+threshold is a physical field amplitude and transfers between stations with calibrated sensors.
+
+Current setting: `events_min_rms_pT: 1.5`, `events_max_loss_percent: 30`.
+Removing every detected event discards 50-67 % of the data at ANG/OUJ (the detector also finds
+the continuous background of distant sferics). Statistics (`scripts/sferic_stats.py`,
+`scripts/sferic_threshold_stats.py`): ANG 2024-12..2025-02 and OUJ (all data). 1.5 pT
+corresponds to ~0.5 V part RMS (pT/V ~ 3.1 over 1.5-15 kHz); in volts this gave a mean
+rejection of 14 % (ANG) / 17 % (OUJ) without the cap, ~0-10 % around local noon and up to the
+30 % cap on active evenings (~9-10 % of 5 s windows). A noise-relative threshold (multiple of
+the daily noise floor) was not transferable: the OUJ floor is ~2x higher than ANG with the same
+sensor type. The `"adaptive"` method is still available.

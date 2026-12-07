@@ -45,29 +45,43 @@ def PLHRfilter(sig, config, logger, fs=40000., state=None):
     # notched at their nominal frequency only
     is_harm = [(f % deltaPLH) == 0 for f in lines]
 
-    # --- Mains frequency tracking -------------------------------------------
-    # For each harmonic find the strongest peak within +-checkband Hz of the
-    # nominal frequency. peak/nominal estimates f_mains/f_nominal; the median
-    # over the detected harmonics is the correction factor applied to all
-    # harmonic lines. If nothing is detected the previous value is used.
-    ratios = []
-    halfband = int(round(checkband / dF))
-    for f, harm in zip(lines, is_harm):
-        if not harm:
-            continue
-        c_ind = int(round(f / dF))
-        lo, hi = c_ind - halfband, c_ind + halfband + 1
-        if lo < 1 or hi >= nhalf:
-            continue
-        band = Pfft2[lo:hi]
-        if np.max(band) / np.mean(band) > maxmeanratio:
-            ratios.append((lo + np.argmax(band)) * dF / f)
-    if ratios:
-        corrfactor = float(np.median(ratios))
-    elif state is not None:
-        corrfactor = state.get("corrfactor", prevcorrfactor)
-    else:
-        corrfactor = prevcorrfactor
+    # --- Mains frequency tracking (two passes) -------------------------------
+    # For each harmonic find the strongest peak within a search band around
+    # its expected frequency; peak/nominal estimates f_mains/f_nominal and the
+    # median over the detected harmonics is the correction factor applied to
+    # all harmonic lines.
+    # Pass 1 (coarse): harmonics <= coarsemaxline, +-checkband around the
+    #   nominal frequency. A mains deviation of d Hz shifts harmonic n by n*d,
+    #   so only low harmonics stay inside a fixed band when the grid frequency
+    #   drifts (e.g. 49.90 Hz moves 4 kHz by 8 Hz).
+    # Pass 2 (fine): all harmonics, +-finecheckband around n*f_coarse.
+    # If nothing is detected the previous value is used.
+    coarsemaxline = config.get("coarsemaxline", 1000)
+    finecheckband = config.get("finecheckband", 3)
+
+    def track(factor, maxline, band_hz):
+        hb = max(1, int(round(band_hz / dF)))
+        out = []
+        for f, harm in zip(lines, is_harm):
+            if not harm or f > maxline:
+                continue
+            c_ind = int(round(f * factor / dF))
+            lo, hi = c_ind - hb, c_ind + hb + 1
+            if lo < 1 or hi >= nhalf:
+                continue
+            band = Pfft2[lo:hi]
+            if np.max(band) / np.mean(band) > maxmeanratio:
+                out.append((lo + np.argmax(band)) * dF / f)
+        return out
+
+    if state is not None:
+        prevcorrfactor = state.get("corrfactor", prevcorrfactor)
+    ratios = track(1.0, coarsemaxline, checkband)
+    if not ratios:  # no low harmonic visible: coarse estimate from all lines
+        ratios = track(1.0, np.inf, checkband)
+    coarse = float(np.median(ratios)) if ratios else prevcorrfactor
+    ratios = track(coarse, np.inf, finecheckband)
+    corrfactor = float(np.median(ratios)) if ratios else coarse
     if state is not None:
         state["corrfactor"] = corrfactor
     logger.debug(f'PLHR correction factor={corrfactor:.6f} (mains={50*corrfactor:.4f} Hz, {len(ratios)} harmonics detected)')
